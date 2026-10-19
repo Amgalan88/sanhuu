@@ -7,3 +7,6 @@ node_modules/
 # Supabase CLI local state (project ref, pooler URL). Do not commit.
 supabase/.temp/
 supabase/.branches/
+
+# Дахин үүсгэдэг skill багц
+skills/*.zip
