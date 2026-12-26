@@ -3,6 +3,7 @@ import {
   buildLedger, emptyMonth, monthKey, addMonths, monthLabel, todayISO, spendLevel,
   fmt, fmtNum, fmtShort, fmtSigned, incomeSplits, MINUS, parseAmount, describe,
   applyIncomeTypes, cleanAlloc, splitByPct, allocLabel, DEFAULT_SOURCES, accountKey, accountOf, MERGED_INTO,
+  directAlloc, directAccount,
 } from './finance.js';
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 import { SupabaseStore, LocalStore, uuid } from './store.js';
@@ -80,7 +81,8 @@ const S = {
   view: 'home',
   filter: 'all',
   auditLimit: 30,
-  q: { kind: 'expense', amount: 0, cat: null, acc: 'household' }, // acc: зарлагыг аль данснаас гаргах
+  // acc: зарлагыг аль данснаас гаргах; орлогод 'split' (хуваарилах) эсвэл аль дансанд шууд оруулах
+  q: { kind: 'expense', amount: 0, cat: null, acc: 'household' },
   saving: false,
   coins: null,
   coinMode: 'total',
@@ -735,7 +737,7 @@ function buildQuick() {
     if (S.q.kind === b.dataset.kind) return;
     S.q.kind = b.dataset.kind;
     S.q.cat = S.q.kind === 'income' ? 'salary' : null;
-    S.q.acc = 'household';
+    S.q.acc = S.q.kind === 'income' ? 'split' : 'household';
     S.q.amount = 0;
     amount.value = '';
     renderQuickControls();
@@ -815,16 +817,20 @@ function renderQuickControls() {
     <button type="button" class="cat" data-cat="${c.key}" aria-pressed="false"${isExp ? ` style="${categoryStyle(c.key, theme)}"` : ''}>
       <span class="e">${c.emoji}</span>${esc(c.name)}
     </button>`).join('');
-  // Зарлагыг аль данснаас гаргах: өрх (үндсэн), 🎯 зорилтот эсвэл 🛡️ эрсдэлийн сан
-  $('#accs').hidden = !isExp;
-  $('#accs').innerHTML = isExp ? `<span class="accs-label">Аль данснаас:</span>${ACCOUNTS.map((a) => `
-    <button type="button" class="acc" data-acc="${a.key}" style="--c:${a.color}" aria-pressed="false">${a.emoji} ${esc(a.short)}</button>`).join('')}` : '';
+  // Зарлагыг аль данснаас гаргах: өрх (үндсэн), 🎯 зорилтот эсвэл 🛡️ эрсдэлийн сан.
+  // Орлогыг: 📐 хуваарилах (үндсэн) эсвэл аль нэг дансанд шууд.
+  const accBtn = (key, label, color) => `<button type="button" class="acc" data-acc="${key}" style="--c:${color}" aria-pressed="false">${label}</button>`;
+  $('#accs').setAttribute('aria-label', isExp ? 'Аль данснаас' : 'Аль дансанд');
+  $('#accs').innerHTML = `<span class="accs-label">${isExp ? 'Аль данснаас:' : 'Аль дансанд:'}</span>`
+    + (isExp ? '' : accBtn('split', '📐 Хуваарилах', 'var(--gold-fill)'))
+    + ACCOUNTS.map((a) => accBtn(a.key, `${a.emoji} ${esc(a.short)}`, a.color)).join('');
 }
 
 function updateQuick() {
   const { kind, amount, cat, acc } = S.q;
   const isExp = kind === 'expense';
   const fund = isExp && acc !== 'household'; // хуримтлалын данснаас гаргах зарлага
+  const direct = !isExp && acc !== 'split' && ACC[acc]; // орлогыг нэг дансанд шууд
   $$('#cats .cat').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.cat === cat)));
   $$('#accs .acc').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.acc === acc)));
 
@@ -837,7 +843,7 @@ function updateQuick() {
   btn.classList.toggle('idle', !ready);
   btn.textContent = !amount ? '✍️ Дүнгээ оруулна уу'
     : !cat ? '👆 Ангиллаа сонгоно уу'
-    : `✅ ${fmtSigned(amount, kind)} ${isExp ? 'зарлага' : 'орлого'}${fund ? ` · ${ACC[acc].emoji}` : ''} хадгалах`;
+    : `✅ ${fmtSigned(amount, kind)} ${isExp ? 'зарлага' : 'орлого'}${fund || direct ? ` · ${ACC[acc].emoji}` : ''} хадгалах`;
 
   // Урьдчилсан харагдац
   const date = $('#date').value || todayISO();
@@ -878,6 +884,13 @@ function updateQuick() {
       text = `Хадгалсны дараа өрхийн дансанд ${fmt(left)} үлдэнэ 🌿`;
       cls = 'ok';
     }
+  } else if (direct) {
+    const L = ledgerOf(S.incomes, S.expenses, m);
+    const now = (L.find((x) => x.month === m) || emptyMonth(m)).balances[acc];
+    text = amount
+      ? `${direct.emoji} ${direct.to} шууд ${fmtSigned(amount, 'income')} орно (хуваарилахгүй) → ${fmt(now + amount)}`
+      : `${direct.emoji} ${direct.name} дансанд одоо ${fmt(now)} байна · бүтэн дүн шууд орно`;
+    cls = amount ? 'ok' : '';
   } else if (cat && sourceOf(cat).alloc) {
     const s = sourceOf(cat);
     const sp = splitByPct(amount, s.alloc);
@@ -920,7 +933,8 @@ async function save() {
   const note = $('#note').value.trim().slice(0, 200);
   // Өрхийн зарлагад account багана илгээхгүй — expense-accounts.sql ажиллуулаагүй сан ч ажиллана
   // Өөрийн хувьтай төрөл бол хувийг орлогод хадгална (тохиргоо солиход түүх өөрчлөгдөхгүй)
-  const rule = kind === 'income' ? sourceOf(cat).alloc : null;
+  // Нэг дансанд шууд бол тэр дансанд 100%
+  const rule = kind !== 'income' ? null : acc !== 'split' && ACC[acc] ? directAlloc(acc) : sourceOf(cat).alloc;
   const fields = kind === 'income' ? { date, amount, source: cat, note, ...(rule ? { alloc: rule } : {}) }
     : acc === 'household' ? { date, amount, category: cat, note } : { date, amount, category: cat, note, account: acc };
   const m = monthKey(date);
@@ -930,7 +944,7 @@ async function save() {
   S.saving = true;
   $('#save').classList.add('busy');
   S.q.amount = 0;
-  if (kind === 'expense') { S.q.cat = null; S.q.acc = 'household'; }
+  if (kind === 'expense') { S.q.cat = null; S.q.acc = 'household'; } else S.q.acc = 'split';
   $('#amount').value = '';
   $('#note').value = '';
   S.month = m;
@@ -990,7 +1004,7 @@ function celebrateIncome(row, before, undo) {
     emoji: reached || excessNow ? '🏆' : '💰',
     title: excessNow ? 'Илүүдэлтэй сар боллоо! 🎉' : reached ? `${goalName()} биеллээ! 🏆` : pick(INCOME_CHEERS),
     amount: fmtSigned(amount, 'income'),
-    sub: `${src.emoji} ${src.name} · ${S.me.emoji} ${S.me.name}`,
+    sub: `${src.emoji} ${src.name}${directAccount(row) ? ` · ${ACC[directAccount(row)].emoji} ${ACC[directAccount(row)].to} шууд` : ''} · ${S.me.emoji} ${S.me.name}`,
     lines: ACCOUNTS.filter((a) => d[a.key] > 0).map((a) => [`${a.emoji} ${a.name}`, `+${fmt(d[a.key])}`]),
     foot: after > goal ? `🎁 Энэ сарын илүүдэл ${fmt(after - goal)} — хуримтлал өслөө!`
       : after === goal ? `🏆 Энэ сарын ${goalName()} биелсэн!`
@@ -1433,8 +1447,10 @@ function renderBreakdown() {
 function txRow(kind, r) {
   const c = kind === 'expense' ? categoryOf(r.category) : sourceOf(r.source);
   const a = adminOf(r.created_by);
+  const to = kind === 'income' ? directAccount(r) : null; // нэг дансанд шууд орсон орлого
   const acc = kind === 'expense' ? expenseAccount(r) : 'household';
-  const tag = acc === 'household' ? '' : `<span class="acc-tag" style="--c:${ACC[acc].color}">${ACC[acc].emoji} ${ACC[acc].from}</span>`;
+  const tag = to ? `<span class="acc-tag" style="--c:${ACC[to].color}">${ACC[to].emoji} ${ACC[to].to}</span>`
+    : acc === 'household' ? '' : `<span class="acc-tag" style="--c:${ACC[acc].color}">${ACC[acc].emoji} ${ACC[acc].from}</span>`;
   const tint = kind === 'expense' ? ` style="${categoryStyle(r.category, getTheme())}"` : '';
   const catName = kind === 'expense' ? `<span class="tx-cat">${esc(c.name)}</span> · ` : '';
   return `

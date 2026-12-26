@@ -5,9 +5,9 @@
 export const TARGET = 4_000_000;
 
 export const ACCOUNTS = [
-  { key: 'household', name: 'Өрхийн хэрэглээ', short: 'Өрх',       emoji: '🏠', pct: 60, color: '#f2c14e', from: 'Өрхийн данснаас' },
-  { key: 'goal',      name: 'Зорилтот',        short: 'Зорилт',    emoji: '🎯', pct: 20, color: '#b388ff', from: 'Зорилтот данснаас' },
-  { key: 'risk',      name: 'Эрсдэлийн сан',   short: 'Эрсдэл',    emoji: '🛡️', pct: 20, color: '#ff7a59', from: 'Эрсдэлийн сангаас' },
+  { key: 'household', name: 'Өрхийн хэрэглээ', short: 'Өрх',       emoji: '🏠', pct: 60, color: '#f2c14e', from: 'Өрхийн данснаас', to: 'Өрхийн дансанд' },
+  { key: 'goal',      name: 'Зорилтот',        short: 'Зорилт',    emoji: '🎯', pct: 20, color: '#b388ff', from: 'Зорилтот данснаас', to: 'Зорилтот дансанд' },
+  { key: 'risk',      name: 'Эрсдэлийн сан',   short: 'Эрсдэл',    emoji: '🛡️', pct: 20, color: '#ff7a59', from: 'Эрсдэлийн сангаас', to: 'Эрсдэлийн санд' },
 ];
 
 export const SAVING_KEYS = ['goal', 'risk'];
@@ -76,6 +76,15 @@ export function allocLabel(a) {
   const c = cleanAlloc(a);
   if (!c) return 'стандарт дүрэм';
   return ACCOUNTS.filter((x) => c[x.key]).map((x) => `${x.emoji} ${c[x.key]}%`).join(' · ');
+}
+
+/** Орлогыг нэг дансанд шууд (100%) оруулах хувь: { household: 0, goal: 100, risk: 0 } */
+export const directAlloc = (key) => Object.fromEntries(ACCOUNTS.map((a) => [a.key, a.key === key ? 100 : 0]));
+
+/** Орлого нэг дансанд шууд орсон бол тэр дансны түлхүүр, хуваарилагдсан бол null */
+export function directAccount(r) {
+  const rule = incomeRule(r);
+  return rule ? ACCOUNTS.find((a) => rule[a.key] === 100)?.key ?? null : null;
 }
 
 /** Орлогын мөр өөрийн хувьтай бол тэр хувь (бүртгэх үед хадгалсан), үгүй бол null (стандарт дүрэм). */
@@ -308,7 +317,9 @@ export function describe(kind, r) {
   }
   if (kind === 'income') {
     const s = sourceOf(r.source);
-    return `${s.emoji} ${fmtSigned(r.amount, 'income')} орлого · ${s.name}${r.note ? ` · ${r.note}` : ''}`;
+    const to = directAccount(r);
+    const into = to ? ` · ${accountOf(to).emoji} ${accountOf(to).to} шууд` : '';
+    return `${s.emoji} ${fmtSigned(r.amount, 'income')} орлого${into} · ${s.name}${r.note ? ` · ${r.note}` : ''}`;
   }
   const c = categoryOf(r.category);
   const acc = expenseAccount(r);

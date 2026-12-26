@@ -356,3 +356,25 @@ test('applyIncomeTypes: нэр, эможи, хувь; хоосон бол анх
   assert.equal(srcOf('bonus').name, 'Урамшуулал');
   assert.equal(srcOf('bonus').alloc, null);
 });
+
+// ---------- Орлогыг нэг дансанд шууд ----------
+import { directAlloc, directAccount } from '../js/finance.js';
+
+test('орлогыг нэг дансанд шууд: хуваарилахгүй, зорилтын илүүдэлд тооцогдохгүй', () => {
+  assert.deepEqual(directAlloc('goal'), { household: 0, goal: 100, risk: 0 });
+  const incomes = [
+    { id: 's', date: '2026-12-01', amount: 4_000_000, source: 'salary', created_at: '2026-12-01T00:00:00Z' },
+    { id: 'g', date: '2026-12-05', amount: 300_000, source: 'bonus', alloc: directAlloc('goal'), created_at: '2026-12-05T00:00:00Z' },
+    { id: 'h', date: '2026-12-06', amount: 50_000, source: 'other', alloc: directAlloc('household'), created_at: '2026-12-06T00:00:00Z' },
+  ];
+  assert.equal(directAccount(incomes[0]), null);
+  assert.equal(directAccount(incomes[1]), 'goal');
+  assert.equal(directAccount({ alloc: { household: 50, goal: 50, risk: 0 } }), null); // хуваасан бол шууд биш
+  const [row] = buildLedger(incomes, []);
+  assert.equal(row.income, 4_350_000);
+  assert.equal(row.excess, 0);
+  assert.deepEqual(pick(row.alloc), { household: 2_450_000, goal: 1_100_000, risk: 800_000 });
+  const sp = incomeSplits(incomes);
+  assert.deepEqual(sp.g, { household: 0, goal: 300_000, risk: 0 });
+  assert.equal(describeRow('income', incomes[1]), '🎁 +300,000₮ орлого · 🎯 Зорилтот дансанд шууд · Урамшуулал');
+});
