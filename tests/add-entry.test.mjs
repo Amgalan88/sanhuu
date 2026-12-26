@@ -154,6 +154,75 @@ test('logged-in household owner sees the inline add form on Home and saves throu
   }
 });
 
+test('income can go straight into one account instead of being split', async () => {
+  const chrome = chromePath();
+  assert.ok(chrome, 'Chrome is required (CHROME_PATH or /usr/bin/google-chrome)');
+  const { default: puppeteer } = await import('puppeteer-core');
+  const pageErrors = [];
+  const server = await startServer();
+  const browser = await puppeteer.launch({ executablePath: chrome, headless: 'new', args: ['--no-sandbox', '--disable-dev-shm-usage'] });
+  try {
+    const page = await browser.newPage();
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+    await page.setRequestInterception(true);
+    page.on('request', (req) => {
+      const url = req.url();
+      let host = '';
+      try { host = new URL(url).hostname; } catch { /* data urls */ }
+      if (host.endsWith('supabase.co')) { req.abort().catch(() => {}); return; }
+      if (url.startsWith('https://cdn.jsdelivr.net/npm/@supabase/supabase-js')) {
+        req.respond({ status: 200, contentType: 'application/javascript; charset=utf-8', headers: { 'Access-Control-Allow-Origin': '*' }, body: mockSupabaseModule() }).catch(() => {});
+        return;
+      }
+      req.continue().catch(() => {});
+    });
+    await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+    await page.goto(server.url, { waitUntil: 'domcontentloaded', timeout: 20000 });
+    await page.waitForFunction(() => document.querySelector('#app') && !document.querySelector('#app').hidden && document.body.dataset.view === 'home', { timeout: 15000 });
+
+    await page.click('#quick [data-kind="income"]');
+    const accs = await page.$eval('#accs', (el) => ({
+      hidden: el.hidden,
+      label: el.querySelector('.accs-label')?.textContent,
+      keys: [...el.querySelectorAll('[data-acc]')].map((b) => b.dataset.acc),
+      pressed: el.querySelector('[aria-pressed="true"]')?.dataset.acc,
+    }));
+    assert.equal(accs.hidden, false, 'account choice is hidden for income');
+    assert.match(accs.label, /Аль дансанд/);
+    assert.deepEqual(accs.keys, ['split', 'household', 'goal', 'risk']);
+    assert.equal(accs.pressed, 'split', 'income is not split by default');
+
+    // Шууд 🎯 Зорилтот дансанд
+    await page.click('#accs [data-acc="goal"]');
+    await page.type('#amount', '300000');
+    assert.match(await page.$eval('#preview', (el) => el.textContent), /Зорилтот дансанд шууд \+300,000₮/);
+    await page.click('#save');
+    await page.waitForFunction(() => (window.__inserts || []).some((item) => item.table === 'incomes'));
+    const first = await page.evaluate(() => window.__inserts.filter((item) => item.table === 'incomes').at(-1).row);
+    assert.equal(first.amount, 300000);
+    assert.deepEqual(first.alloc, { household: 0, goal: 100, risk: 0 });
+    await page.waitForSelector('.celebrate');
+    assert.match(await page.$eval('.celebrate', (el) => el.textContent), /Зорилтот дансанд шууд/);
+    await page.click('.celebrate .cel-ok');
+    assert.equal(await page.$eval('#incomes', (el) => el.textContent.includes('Зорилтот дансанд')), true);
+    // Дараагийн орлого дахин хуваарилах горимоос эхэлнэ
+    assert.equal(await page.$eval('#accs [aria-pressed="true"]', (el) => el.dataset.acc), 'split');
+
+    // Хуваарилах (үндсэн) — alloc илгээхгүй. Баярын цонхны дараах зөөлөн гүйлгэлт дуусахыг хүлээнэ.
+    await page.type('#amount', '100000');
+    await page.$eval('#save', (el) => el.scrollIntoView({ block: 'center' }));
+    await new Promise((r) => setTimeout(r, 800));
+    await page.click('#save');
+    await page.waitForFunction(() => window.__inserts.filter((item) => item.table === 'incomes').length === 2);
+    const second = await page.evaluate(() => window.__inserts.filter((item) => item.table === 'incomes').at(-1).row);
+    assert.equal(second.alloc, undefined);
+    assert.deepEqual(pageErrors, []);
+  } finally {
+    await browser.close();
+    await server.close();
+  }
+});
+
 function assertVisible(state, view) {
   assert.equal(state.appHidden, false, 'app is hidden');
   assert.equal(state.loginHidden, true, 'still on the login or household screen');
