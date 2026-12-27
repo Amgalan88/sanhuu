@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="mn">
+<head>
+<meta charset="utf-8">
+<title>Бидний санхүү шинэ загвар</title>
+<meta name="claude:search" content="Монгол өрхийн төсвийн апп-ын ажилладаг demo, танилцуулга хуудастай. Тогтмол төлбөр, зээл, Цагаан сар зэрэг том зардал, хуримтлалаа хасаад уян зардалд хэд үлдсэнийг харуулна. Данс, гүйлгээ, хуанли, тайлан. A working Mongolian household budget app demo with fixed bills, loans, flexible spending and accounts.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geologica:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+<script>
+{ const h = document.documentElement; let m = 'auto', s = 0;
+  try { const l = JSON.parse(localStorage.getItem('sanhuu-v3')).look; m = l.mode; s = l.size; } catch (e) {}
+  h.dataset.mode = m !== 'auto' ? m : (h.dataset.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')); h.dataset.size = s; }
+</script>
+</head>
+<body>
+<div id="land" class="land">
+  <div class="wrap"><nav class="lnav" aria-label="Хуудас"><a class="brand" href="#"><i data-mark></i><span>Бидний санхүү</span></a><div><a class="hide" href="#home">Жишээ айл</a><a href="#start">Эхлэх</a></div></nav></div>
+  <header class="hero"><div class="wrap">
+    <div class="txt"><h1>Цалин хаашаа орчхов?</h1><p class="lead">Зээл, байр, цэцэрлэгээ төлөөд үнэндээ хэдийг чөлөөтэй зарцуулж болохоо сарын эхнээс мэд. Ганцаараа ч, гэр бүлээрээ ч.</p>
+      <div class="cta"><a class="go" href="#start">Төсвөө гаргах</a><a class="go alt" href="#home">Жишээ айл үзэх</a></div><p class="soft" style="margin-top:14px">Бүртгэлгүй, нэг минут.</p></div>
+    <div class="ph" id="phone" inert aria-hidden="true"></div>
+  </div></header>
+
+  <section class="band deep"><div class="wrap"><h2>Орлогоо бич, чөлөөтэй мөнгөө хар</h2>
+    <div class="calc"><div style="display:grid;gap:22px"><label><span>Өрхийн сарын орлого<b id="c-in-v"></b></span><input id="c-in" type="range" min="1200000" max="8000000" step="50000" value="3600000"></label><label><span>Зээл, байр, цэцэрлэг, утас<b id="c-fix-v"></b></span><input id="c-fix" type="range" min="0" max="3500000" step="50000" value="1300000"></label></div>
+      <div><p class="soft">Чөлөөтэй зарцуулах</p><p class="ans" id="c-out"></p><div id="c-mix"></div><p class="soft" id="c-day"></p></div></div>
+  </div></section>
+
+  <section class="band"><div class="wrap"><h2>Монгол айлын жинхэнэ сар</h2>
+    <div class="real">
+      <div><h3>Зээл хэзээ дуусахыг мэднэ</h3><p>Хүүг нь тооцож, үлдсэн өр болон дуусах сарыг харуулна. Төлөх өдөр ойртоход нүүрэнд гарна.</p></div>
+      <div><h3>Цагаан сар гэнэт ирэхгүй</h3><p>1.5 сая төгрөгийг 12 сард хуваавал сард 125,000₮. Даатгал, сургуулийн бэлтгэл ч мөн адил.</p></div>
+      <div><h3>Зарлагаа хоёр алхмаар</h3><p>Дүнгээ бичээд ангилал дээр дар. Эсвэл банкны мэдэгдлээ хуулаад тавь.</p></div>
+      <div><h3>Хань тань ч мөн адил харна</h3><p>Хэн юунд зарцуулсныг хоёулаа нэг төсөв дээр. Асуух зүйл байвал тэр гүйлгээн дээр нь бичнэ.</p></div>
+    </div></div></section>
+
+  <section class="band" style="padding-top:0"><div class="wrap"><h2>Нэг хүн үнэгүй, өрх нэг үнэтэй</h2><div id="plans"></div><p class="soft" style="margin-top:22px;font-size:.94rem">Үнэ бол энэ загварын санал. Эцсийн үнэ биш.</p></div></section>
+
+  <section class="band faq" style="padding-top:0"><div class="wrap"><h2 style="margin-bottom:20px">Асуудаг зүйлс</h2>
+    <details><summary>Банктай холбогддог уу?<i data-i="down"></i></summary><p>Үгүй. Банкны нууц үг асуухгүй, мөнгө хөдөлгөх эрхгүй. Гүйлгээгээ өөрөө бичих, эсвэл банкны мэдэгдлээ хуулж тавина.</p></details>
+    <details><summary>Орлого маань сар бүр өөр. Болох уу?<i data-i="down"></i></summary><p>Болно. Хамгийн бага сарынхаа орлогоор төсвөө гаргаад, илүү орсныг нь хуримтлал эсвэл зээлдээ хийгээрэй.</p></details>
+    <details><summary>Төсвөөсөө хэтэрвэл яах вэ?<i data-i="down"></i></summary><p>Юу ч түгжигдэхгүй. Аль ангилал хэтэрснийг харуулна, та хязгаараа өөрчилж болно.</p></details>
+    <details><summary>Мэдээллийг минь хэн харах вэ?<i data-i="down"></i></summary><p>Зөвхөн таны урьсан хүмүүс. Хүссэн үедээ татаж авч, бүрмөсөн устгана.</p></details>
+  </div></section>
+  <div class="wrap"><footer class="foot"><span class="brand"><i data-mark></i>Бидний санхүү</span><span>Demo хувилбар. Айл, гүйлгээ бүгд зохиомол.</span></footer></div>
+</div>
+<div id="root" hidden></div>
+<dialog id="dlg" aria-label="Цонх"></dialog>
+<script type="module" src="app.js"></script>
+</body>
+</html>
