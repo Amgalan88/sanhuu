@@ -46,7 +46,7 @@ const icNo = (k) => `<span class="ic no">${icon(k)}</span>`;
 // ============================================================ Чиглүүлэлт
 const VIEWS = { home: vHome, budget: vBudget, list: vList, money: vMoney, report: vReport, us: vUs };
 const go = (v) => { if (location.hash.slice(1) === v) render(); else location.hash = v; };
-addEventListener('hashchange', () => { query = ''; M = cur(); calDay = ''; if (dlg.open) dlg.close(); render(); scrollTo(0, 0); });
+addEventListener('hashchange', () => { query = ''; M = cur(); calDay = ''; if (dlg.open) dlg.close(); $('.toast')?.remove(); render(); scrollTo(0, 0); });
 function render() {
   const v = location.hash.slice(1), app = v in VIEWS || v === 'start';
   stopAir(); $('#land').hidden = app; $('#root').hidden = !app; look(); view = v;
@@ -207,7 +207,7 @@ function toast(msg, acts = []) {
   const el = document.createElement('div'); el.className = 'toast'; el.setAttribute('role', 'status');
   el.innerHTML = `<span>${esc(msg)}</span>${acts.map(([n], i) => `<button data-t="${i}">${n}</button>`).join('')}`;
   el.onclick = (e) => { const b = e.target.closest('[data-t]'); if (b) { el.remove(); acts[b.dataset.t][1](); } };
-  document.body.append(el); toastT = setTimeout(() => el.remove(), acts.length ? 7000 : 3000);
+  document.body.append(el); toastT = setTimeout(() => el.remove(), acts.length ? 5000 : 2500);
 }
 async function copy(text, msg) { try { await navigator.clipboard.writeText(text); toast(msg); } catch { toast('Хуулж чадсангүй'); } }
 
@@ -378,6 +378,6 @@ document.addEventListener('input', (e) => {
   const t = e.target; if ('money' in t.dataset) { const v = digits(t.value); t.value = v || t.value.trim() === '0' ? num(v) : ''; }
   if (t.id === 'q') { query = t.value; $('#rows').innerHTML = listRows(); } if (t.id === 'p-text') readPaste();
 });
-dlg.addEventListener('keydown', (e) => { if (!A || !$('.keys') || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return; if (/^\d$/.test(e.key)) { e.preventDefault(); key(e.key); } else if (e.key === 'Backspace') { e.preventDefault(); key('back'); } });
+document.addEventListener('keydown', (e) => { if (!A || e.ctrlKey || e.metaKey || !$('.keys') || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return; if (/^\d$/.test(e.key)) { e.preventDefault(); key(e.key); } else if (e.key === 'Backspace') { e.preventDefault(); key('back'); } });
 addEventListener('storage', (e) => { if (e.key === KEY && e.newValue) { S = load(); render(); } });
 render();

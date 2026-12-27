@@ -154,3 +154,6 @@ input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 32p
   .cols { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 0 60px; align-items: start; } #root .chart { height: 200px; } .narrow { max-width: 600px; } dialog { margin: auto; border-radius: 28px; } .toast { bottom: 32px; } .air { left: 208px; width: calc(100% - 208px); }
 }
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation: none !important; transition: none !important; } }
+/* Мэдэгдэл доорх зүйлээ дарагдахад саад болохгүй */
+.toast { pointer-events: none; } .toast button { pointer-events: auto; }
+@media (min-width: 860px) and (hover: hover) and (pointer: fine) { .keys { display: none; } }
