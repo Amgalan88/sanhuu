@@ -32,6 +32,7 @@ import { CONSENT_REQUIRED, consentCheckboxHtml, signupAllowed } from './consent.
 import { downloadFiles, exportFiles } from './export.js';
 import { canConfirmDelete, renderDataSettings } from './account.js';
 import { resolveFab } from './fab.js';
+import { icon, paintIcons } from './icons.js';
 import {
   clearChallenge, detectSmsDevice, formatCountdown, loadChallenge, normalizeMnPhone, passwordError,
   renderAuthTabs, renderPhoneLogin, renderPhonePassword, renderPhoneStart, renderPhoneVerify, renderStepBar,
@@ -96,6 +97,7 @@ const S = {
   transfers: [],          // байршуулсан хуваарилалт { income_id, account, amount }
   transfersMissing: false,
   splits: {},             // орлого бүрийн хуваарилалт: { [income.id]: { household, … } }
+  taskOpen: {},           // хэрэглэгчийн нээж хаасан даалгавар: { [income.id]: true|false }
   busy: new Set(),        // илгээж буй даалгавар (давхар дарахаас сэргийлнэ)
   fresh: null,            // дөнгөж бүртгэсэн орлого (даалгаврыг тодруулна)
   txPending: [],          // optimistic нэмэлт/устгалт (түр id → жинхэнэ id)
@@ -134,6 +136,7 @@ function clearPhoneTimers() {
 // ============================================================
 // Эхлэл
 // ============================================================
+paintIcons();
 boot();
 
 async function boot() {
@@ -798,9 +801,18 @@ function buildQuick() {
   updateExtraLabel();
 }
 
+/** Маягт нээгдэхэд "Хадгалах" товч доод цэсний ард үлдвэл маягтыг дээш гүйлгэнэ */
+function revealSave() {
+  const home = $('#quick-home');
+  if (S.view !== 'home' || !home.contains($('#save'))) return;
+  if ($('#save').getBoundingClientRect().bottom <= $('.tabbar').getBoundingClientRect().top) return;
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  home.scrollIntoView({ block: 'start', behavior: calm ? 'auto' : 'smooth' });
+}
+
 function updateExtraLabel() {
   const d = $('#date').value;
-  $('#extra-toggle').textContent = `📅 ${!d || d === todayISO() ? 'Өнөөдөр' : shortDate(d)}`;
+  $('#extra-toggle').innerHTML = `${icon('calendar')}${!d || d === todayISO() ? 'Өнөөдөр' : `${+d.slice(5, 7)}/${+d.slice(8, 10)}`}`;
 }
 
 function renderQuickControls() {
@@ -821,9 +833,9 @@ function renderQuickControls() {
   // Орлогыг: 📐 хуваарилах (үндсэн) эсвэл аль нэг дансанд шууд.
   const accBtn = (key, label, color) => `<button type="button" class="acc" data-acc="${key}" style="--c:${color}" aria-pressed="false">${label}</button>`;
   $('#accs').setAttribute('aria-label', isExp ? 'Аль данснаас' : 'Аль дансанд');
-  $('#accs').innerHTML = `<span class="accs-label">${isExp ? 'Аль данснаас:' : 'Аль дансанд:'}</span>`
-    + (isExp ? '' : accBtn('split', '📐 Хуваарилах', 'var(--gold-fill)'))
-    + ACCOUNTS.map((a) => accBtn(a.key, `${a.emoji} ${esc(a.short)}`, a.color)).join('');
+  $('#accs').innerHTML = `<span class="accs-label">${isExp ? 'Аль данснаас' : 'Аль дансанд'}</span>`
+    + (isExp ? '' : accBtn('split', 'Хуваарилах', 'var(--gold-fill)'))
+    + ACCOUNTS.map((a) => accBtn(a.key, esc(a.short), a.color)).join('');
 }
 
 function updateQuick() {
@@ -837,13 +849,18 @@ function updateQuick() {
   const sign = $('#amount-sign');
   sign.textContent = isExp ? MINUS : '+';
   sign.className = `sign ${isExp ? 'neg' : 'pos'}`;
+  // Нүүрэнд эхлээд зөвхөн дүн, ангилал. Аль нэгийг нь бөглөмөгц үлдсэн нь гарна.
+  const box = $('#quick');
+  const wasOpen = box.classList.contains('open');
+  box.classList.toggle('open', !isExp || amount > 0 || !!cat);
+  if (!wasOpen && box.classList.contains('open')) revealSave();
 
   const btn = $('#save');
   const ready = amount > 0 && cat;
   btn.classList.toggle('idle', !ready);
-  btn.textContent = !amount ? '✍️ Дүнгээ оруулна уу'
-    : !cat ? '👆 Ангиллаа сонгоно уу'
-    : `✅ ${fmtSigned(amount, kind)} ${isExp ? 'зарлага' : 'орлого'}${fund || direct ? ` · ${ACC[acc].emoji}` : ''} хадгалах`;
+  btn.textContent = !amount ? 'Дүнгээ бичнэ үү'
+    : !cat ? 'Ангиллаа сонгоно уу'
+    : `${fmt(amount)} ${isExp ? 'зарлага' : 'орлого'} хадгалах`;
 
   // Урьдчилсан харагдац
   const date = $('#date').value || todayISO();
@@ -857,13 +874,13 @@ function updateQuick() {
     const left = (L.find((x) => x.month === m) || emptyMonth(m)).balances[acc];
     const a = ACC[acc];
     if (!amount) {
-      text = `${a.emoji} ${a.name} дансанд одоо ${fmt(left)} байна`;
+      text = `${a.name}: одоо ${fmt(left)} байна`;
       cls = left < 0 ? 'bad' : '';
     } else if (left < 0) {
-      text = `⚠️ ${a.emoji} ${a.name} дансны үлдэгдэл хүрэлцэхгүй — ${fmt(-left)} дутна`;
+      text = `${a.name}: ${fmt(-left)} дутна`;
       cls = 'bad';
     } else {
-      text = `Хадгалсны дараа ${a.emoji} ${a.name} дансанд ${fmt(left)} үлдэнэ`;
+      text = `${a.name}: ${fmt(left)} үлдэнэ`;
       cls = 'ok';
     }
   } else if (isExp) {
@@ -872,44 +889,44 @@ function updateQuick() {
     const r = L.find((x) => x.month === m) || emptyMonth(m);
     const left = r.householdLeft;
     if (!amount) {
-      text = `🏠 Өрхийн дансанд одоо ${fmt(left)} байна`;
+      text = `Өрхийн дансанд ${fmt(left)} байна`;
       cls = left < 0 ? 'bad' : '';
     } else if (left < 0) {
-      text = `⚠️ Өрхийн данс ${fmt(-left)}-өөр хэтэрнэ — дараа сараас хасагдана`;
+      text = `Өрхийн данс ${fmt(-left)} хэтэрнэ, дараа сараас хасагдана`;
       cls = 'bad';
     } else if (left < Math.max(50_000, r.available * 0.1)) {
-      text = `⚠️ Өрхийн дансанд ${fmt(left)} л үлдэнэ`;
+      text = `Өрхийн дансанд ${fmt(left)} л үлдэнэ`;
       cls = 'warn';
     } else {
-      text = `Хадгалсны дараа өрхийн дансанд ${fmt(left)} үлдэнэ 🌿`;
+      text = `Өрхийн дансанд ${fmt(left)} үлдэнэ`;
       cls = 'ok';
     }
   } else if (direct) {
     const L = ledgerOf(S.incomes, S.expenses, m);
     const now = (L.find((x) => x.month === m) || emptyMonth(m)).balances[acc];
     text = amount
-      ? `${direct.emoji} ${direct.to} шууд ${fmtSigned(amount, 'income')} орно (хуваарилахгүй) → ${fmt(now + amount)}`
-      : `${direct.emoji} ${direct.name} дансанд одоо ${fmt(now)} байна · бүтэн дүн шууд орно`;
+      ? `${direct.to} шууд ${fmtSigned(amount, 'income')} орж, ${fmt(now + amount)} болно`
+      : `Хуваарилахгүй, бүтнээрээ ${direct.to.toLowerCase()} орно`;
     cls = amount ? 'ok' : '';
   } else if (cat && sourceOf(cat).alloc) {
     const s = sourceOf(cat);
     const sp = splitByPct(amount, s.alloc);
     text = amount
-      ? `📐 ${s.name}: ${ACCOUNTS.filter((a) => sp[a.key]).map((a) => `${a.emoji} ${fmt(sp[a.key])}`).join(' · ')}`
-      : `📐 ${s.name}: ${allocLabel(s.alloc)}`;
+      ? ACCOUNTS.filter((a) => sp[a.key]).map((a) => `${a.short} ${fmt(sp[a.key])}`).join(' · ')
+      : `${s.name}: ${allocLabel(s.alloc)}`;
     cls = amount ? 'ok' : '';
   } else {
     const before = S.incomes.filter((r) => monthKey(r.date) === m).reduce((s, r) => s + r.amount, 0);
     const after = before + amount;
     const goal = goalTarget();
     if (after < goal) {
-      text = `🎯 ${monthLabel(m, false)}: зорилт хүртэл ${fmt(goal - after)} дутуу`;
+      text = `Сарын зорилтод ${fmt(goal - after)} дутуу`;
       cls = amount ? 'gold' : '';
     } else if (after === goal) {
-      text = `🏆 ${goalName()} яг биелнэ!`;
+      text = `${goalName()} яг биелнэ!`;
       cls = 'ok';
     } else {
-      text = `🎁 Илүүдэл ${fmt(after - goal)} 🎯 Зорилтот, 🛡️ Эрсдэлийн санд тэнцүү хуваагдана`;
+      text = `Зорилтоос ${fmt(after - goal)} илүү. Илүүг нь Зорилтот, Эрсдэлийн санд хувааж хийнэ.`;
       cls = 'ok';
     }
   }
@@ -1009,7 +1026,7 @@ function celebrateIncome(row, before, undo) {
     foot: after > goal ? `🎁 Энэ сарын илүүдэл ${fmt(after - goal)} — хуримтлал өслөө!`
       : after === goal ? `🏆 Энэ сарын ${goalName()} биелсэн!`
       : `🎯 Зорилт хүртэл ${fmt(goal - after)} үлдлээ — чадна!`,
-    button: '📋 Даалгавар харах',
+    button: 'Шилжүүлэх',
     onOk: goTasks,
     undo,
   });
@@ -1162,10 +1179,9 @@ function renderHomeState() {
       const name = esc(S.store.household?.name || 'Өрх');
       box.innerHTML = `
         <div class="home-empty-body">
-          <span aria-hidden="true">🌱</span>
-          <b>${name} одоогоор хоосон</b>
-          <p>Гүйлгээ алга. Дээрх маягтаар эхний орлого эсвэл зарлагаа нэмээрэй.</p>
-          <p class="note">Сарын зорилт (${esc(goalShort())}) болон хувийг дараа нь Бусад хэсгээс өөрчилнө.</p>
+          <b>${name}</b>
+          <p>Гүйлгээ алга. Орлогоо нэмээд эхлээрэй. Апп түүнийг өрхийн хэрэглээ, зорилтот, эрсдэлийн санд хувааж өгнө.</p>
+          <button type="button" class="btn primary" data-first-income>Орлого нэмэх</button>
         </div>`;
     }
   }
@@ -1181,8 +1197,8 @@ function renderSummary() {
   const r = rowOf(S.month);
   const goal = goalTarget();
   const goalPct = pct(r.income, goal);
-  const goalText = r.income > goal ? `🎉 +${fmt(r.excess)} илүүдэл`
-    : r.income === goal ? '🏆 Биелсэн'
+  const goalText = r.income > goal ? `${fmt(r.excess)} илүү`
+    : r.income === goal ? 'Биелсэн'
     : r.income ? `${fmt(goal - r.income)} дутуу` : 'Орлого бүртгээгүй';
   const open = $('#summary details')?.open ? 'open' : '';
   const shown = syncAllocTween(allocTargets(r));
@@ -1191,32 +1207,30 @@ function renderSummary() {
   const extra = r.carryIn || r.excess > 0 || SAVING_KEYS.some((k) => r.withdrawn[k]);
 
   $('#summary').innerHTML = `
-    <h2>📅 ${monthLabel(S.month, false)}</h2>
-
-    <div class="sum-row"><span>💼 Орлого</span><b class="num ${r.income ? 'pos' : ''}">${r.income ? fmtSigned(r.income, 'income') : fmt(0)}</b></div>
+    <div class="card-head"><h2>${monthLabel(S.month, false)}ын орлого</h2><b class="num">${fmt(r.income)}</b></div>
     <div class="bar" role="progressbar" aria-valuenow="${Math.round(goalPct)}" aria-valuemin="0" aria-valuemax="100" aria-label="${esc(goalName())}"><i style="width:${goalPct}%"></i></div>
-    <div class="between" data-goal="${goal}"><span>${goalText}</span><span>зорилт ${fmt(goal)}</span></div>
+    <div class="between" data-goal="${goal}"><span>Зорилт ${fmt(goal)}</span><span class="${r.income >= goal ? 'pos' : ''}">${goalText}</span></div>
 
-    <div class="alloc" id="alloc-chart" role="img" aria-label="Хуваарилалт 60/20/20. ${esc(aria)}">
-      <h3>📐 Хуваарилалт · 60 / 20 / 20</h3>
+    <div class="alloc" id="alloc-chart" role="img" aria-label="Орлогын хуваарилалт. ${esc(aria)}">
+      <h3>Хаашаа хуваарилсан</h3>
       ${ACCOUNTS.map((a) => {
         const amount = Math.round(shown[`n:${a.key}`] || 0);
         const width = Math.max(0, shown[`w:${a.key}`] || 0);
         const share = totalNow > 0 ? Math.round((amount / totalNow) * 100) : a.pct;
         return `<div class="alloc-row">
-          <div class="alloc-top"><span>${a.emoji} ${a.name} <span class="muted" data-alloc-pct="${a.key}">${share}%</span></span><b class="num" data-alloc-amt="${a.key}">${fmt(amount)}</b></div>
+          <div class="alloc-top"><span>${a.name} <span class="muted" data-alloc-pct="${a.key}">${share}%</span></span><b class="num" data-alloc-amt="${a.key}">${fmt(amount)}</b></div>
           <div class="alloc-track"><i data-acc="${a.key}" style="width:${width}%;background:${a.color}"></i></div>
         </div>`;
       }).join('')}
     </div>
 
     ${extra ? `<details ${open}>
-      <summary>Хуваарилалтын дэлгэрэнгүй</summary>
-      <ul class="legend">
-        <li><span></span><span>🌱 Өмнөх сараас шилжсэн</span><b class="num ${r.carryIn > 0 ? 'pos' : r.carryIn < 0 ? 'neg' : ''}">${signed(r.carryIn)}</b></li>
-        ${SAVING_KEYS.filter((k) => r.withdrawn[k]).map((k) => `<li><span></span><span>💸 ${ACC[k].emoji} ${ACC[k].from} зарлага</span><b class="num">${fmtSigned(r.withdrawn[k], 'expense')}</b></li>`).join('')}
+      <summary>Дэлгэрэнгүй</summary>
+      <ul class="kv">
+        <li><span>Өмнөх сараас шилжсэн</span><b class="num ${r.carryIn < 0 ? 'neg' : ''}">${signed(r.carryIn)}</b></li>
+        ${SAVING_KEYS.filter((k) => r.withdrawn[k]).map((k) => `<li><span>${ACC[k].from} гарсан</span><b class="num">${fmtSigned(r.withdrawn[k], 'expense')}</b></li>`).join('')}
+        ${r.excess > 0 ? SAVING_KEYS.map((k) => `<li><span>Илүүдлээс ${ACC[k].to.toLowerCase()}</span><b class="num">+${fmt(r.std[k] - (goal * ACC[k].pct) / 100)}</b></li>`).join('') : ''}
       </ul>
-      ${r.excess > 0 ? `<p class="note">🎁 Илүүдэл ${fmt(r.excess)} эзлэх хувиараа хуваагдсан: ${SAVING_KEYS.map((k) => `${ACC[k].emoji} +${fmt(r.std[k] - (goal * ACC[k].pct) / 100)}`).join(' · ')}</p>` : ''}
     </details>` : ''}`;
 }
 
@@ -1225,23 +1239,20 @@ function renderOverview() {
   const r = rowOf(S.month);
   const lvl = spendLevel(r.spent, r.available);
   const spentPct = r.available > 0 ? pct(r.spent, r.available) : r.spent ? 100 : 0;
-  const saved = SAVING_KEYS.reduce((s, k) => s + r.balances[k], 0);
-  const when = S.month === currentMonth() ? '' : ` · ${monthLabel(S.month, false)}ын эцэст`;
+  const past = S.month !== currentMonth();
   const left = r.householdLeft;
 
   $('#overview').innerHTML = `
-    <div class="ov-house">
-      <div class="ov-head"><small>🏠 Өрхийн дансны үлдэгдэл${when}</small>${r.available > 0 ? `<span class="ov-pct ${lvl}" title="Өрхийн данснаас хэдэн хувь зарцуулсан">Зарцуулсан ${Math.round(spentPct)}%</span>` : ''}</div>
-      <b class="num ${left < 0 ? 'neg' : ''}">${fmt(left)}</b>
-      <div class="bar ${lvl}" role="progressbar" aria-valuenow="${Math.round(spentPct)}" aria-valuemin="0" aria-valuemax="100" aria-label="Өрхийн зарцуулалт ${Math.round(spentPct)}%"><i style="width:${spentPct}%"></i></div>
-      <small class="ov-sub">${left < 0 ? `⚠️ ${fmt(-left)} хэтэрсэн — дараа сараас хасагдана` : `${fmt(r.available)}-аас ${fmt(r.spent)} зарцуулсан`}</small>
-    </div>
-    <div class="ov-saved">
-      <div class="ov-saved-head"><span>💰 Хуримтлал</span><b class="num">${fmt(saved)}</b></div>
-      <div class="ov-chips">
-        ${SAVING_KEYS.map((k) => `<span class="ov-chip" style="--c:${ACC[k].color}"><span class="ov-k">${ACC[k].emoji} ${k === 'goal' ? 'Зорилго' : 'Эрсдэлийн сан'}</span><b class="num ${r.balances[k] < 0 ? 'neg' : ''}">${fmt(r.balances[k])}</b></span>`).join('')}
+    <div class="hero-in">
+      <div class="ov-house">
+        <small>${left < 0 ? 'Өрхийн данс хэтэрсэн' : past ? `${monthLabel(S.month, false)}ын эцэст өрхөд үлдсэн` : 'Өрхийн дансанд үлдсэн'}</small>
+        <b class="num ${left < 0 ? 'neg' : ''}">${fmt(Math.abs(left))}</b>
+        <div class="bar ${lvl}" role="progressbar" aria-valuenow="${Math.round(spentPct)}" aria-valuemin="0" aria-valuemax="100" aria-label="Өрхийн зарцуулалт ${Math.round(spentPct)}%"><i style="width:${spentPct}%"></i></div>
+        <div class="ov-sub"><span>Зарцуулсан ${fmt(r.spent)}</span><span>${left < 0 ? 'дараа сараас хасагдана' : `${Math.round(spentPct)}%`}</span></div>
       </div>
-      ${r.fundSpent ? `<small class="ov-sub">💸 Энэ сард хуримтлалаас ${fmtSigned(r.fundSpent, 'expense')} зарцуулсан</small>` : ''}
+      <div class="ov-saved">
+        ${SAVING_KEYS.map((k) => `<div style="--c:${ACC[k].color}"><small>${ACC[k].name}</small><b class="num ${r.balances[k] < 0 ? 'neg' : ''}">${fmt(r.balances[k])}</b></div>`).join('')}
+      </div>
     </div>`;
 }
 
@@ -1273,37 +1284,35 @@ function renderTasks() {
   if (!incomes.length) { box.innerHTML = ''; return; }
 
   const groups = incomes.map((r) => ({ r, tasks: incomeTasks(r) }));
-  const all = groups.flatMap((g) => g.tasks);
-  const nDone = all.filter((t) => t.done).length;
+  const left = groups.flatMap((g) => g.tasks).filter((t) => !t.done).length;
   const pending = groups.filter((g) => g.tasks.some((t) => !t.done));
   const finished = groups.filter((g) => g.tasks.every((t) => t.done));
-  const open = $('#tasks details')?.open ? 'open' : '';
-  const leftAll = all.length - nDone;
+  const open = $('#tasks .t-finished')?.open ? 'open' : '';
 
+  // Нэг орлого нэг мөр. Хамгийн сүүлийнх нь (эсвэл дөнгөж нэмсэн нь) дэлгээтэй.
+  const first = pending.some((g) => g.r.id === S.fresh) ? S.fresh : pending[0]?.r.id;
   box.innerHTML = `
-    <div class="card-head">
-      <h2>📋 Хуваарилалтын даалгавар</h2>
-      <span class="pill ${nDone === all.length ? 'ok' : 'gold'}" title="Энэ сарын бүх даалгавар: ${nDone} байршсан, ${leftAll} үлдсэн">${nDone}/${all.length} · ${leftAll} үлдсэн</span>
-    </div>
-    ${S.transfersMissing ? '<p class="note">⚠️ Байршуулсан тэмдэглэл одоогоор хадгалагдахгүй.</p>' : ''}
-    ${pending.length ? pending.map(taskGroup).join('') : '<p class="tasks-clear">🎉 Энэ сарын бүх хуваарилалт дансандаа байршсан!</p>'}
-    ${finished.length ? `<details ${open}><summary>✅ Бүрэн байршсан орлого · ${finished.length}</summary>${finished.map(taskGroup).join('')}</details>` : ''}`;
+    <div class="card-head"><h2>Данс руугаа шилжүүлэх</h2>${left ? `<span class="hint">${left} үлдсэн</span>` : ''}</div>
+    ${S.transfersMissing ? '<p class="note">Байршуулсан тэмдэглэл одоогоор хадгалагдахгүй.</p>' : ''}
+    ${pending.length ? pending.map((g) => taskGroup(g, S.taskOpen[g.r.id] ?? g.r.id === first)).join('') : `<p class="tasks-clear">${icon('check')} Энэ сарын бүх орлого дансандаа байршсан</p>`}
+    ${finished.length ? `<details class="t-finished" ${open}><summary>Байршуулсан · ${finished.length}</summary>${finished.map((g) => taskGroup(g, !!S.taskOpen[g.r.id])).join('')}</details>` : ''}`;
 }
 
-function taskGroup({ r, tasks }) {
+function taskGroup({ r, tasks }, open) {
   const s = sourceOf(r.source);
   const a = adminOf(r.created_by);
   const left = tasks.filter((t) => !t.done).length;
   return `
-    <div class="tgroup ${r.id === S.fresh ? 'fresh' : ''}" data-income="${r.id}">
-      <div class="tg-head">
-        <span class="tg-title">${s.emoji} ${esc(r.note || s.name)}</span>
-        <b class="num pos">${fmtSigned(r.amount, 'income')}</b>
-      </div>
-      <div class="tg-sub">${shortDate(r.date)} · ${av(a, 'xs')} ${esc(a.name)} · ${left ? `энэ орлогоос ${left} үлдсэн` : 'бүгд байршсан ✓'}</div>
+    <details class="tgroup" data-income="${r.id}" ${open ? 'open' : ''}>
+      <summary>
+        <span class="tx-emoji" aria-hidden="true">${s.emoji}</span>
+        <span class="tx-main"><b class="tx-title">${esc(r.note || s.name)}</b><small class="tx-sub">${dayName(r.date, true)} · ${esc(a.name)}</small></span>
+        <span class="tg-right"><b class="num">${fmt(r.amount)}</b><small class="${left ? 'muted' : 'pos'}">${left ? `${left} данс үлдсэн` : 'байршсан'}</small></span>
+        ${icon('down', 'chev')}
+      </summary>
       <ul class="list">${tasks.map((t) => taskRow(r, t)).join('')}</ul>
-      ${left > 1 ? `<button type="button" class="btn small block tg-all" data-done-all="${r.id}" ${S.busy.has(`${r.id}:*`) ? 'disabled' : ''}>✅ Бүгдийг байршуулсан (${left})</button>` : ''}
-    </div>`;
+      ${left > 1 ? `<button type="button" class="btn small block tg-all" data-done-all="${r.id}" ${S.busy.has(`${r.id}:*`) ? 'disabled' : ''}>Бүгдийг байршуулсан</button>` : ''}
+    </details>`;
 }
 
 function taskRow(r, t) {
@@ -1311,17 +1320,14 @@ function taskRow(r, t) {
   const who = t.done ? adminOf(t.done.created_by) : null;
   return `
     <li class="task ${t.done ? 'done' : ''}" style="--c:${t.acc.color}">
-      <span class="task-e" aria-hidden="true">${t.acc.emoji}</span>
       <div class="tx-main">
-        <div class="tx-title"><span class="task-ei" aria-hidden="true">${t.acc.emoji} </span>${t.acc.name}</div>
-        <div class="task-sub">
-          <button type="button" class="task-amt num" data-copy="${t.amount}" title="Дүнг хуулах">${fmt(t.amount)}</button>
-          ${t.done ? `<span class="tx-sub">${av(who, 'xs')} ${esc(who.name)} · ${fmtTime(t.done.created_at)}</span>`
-            : t.partial ? `<span class="tx-sub">үлдсэн · ${fmt(t.partial)} байршсан</span>` : ''}
-        </div>
+        <span class="task-name">${t.acc.name}</span>
+        <button type="button" class="task-amt num" data-copy="${t.amount}" aria-label="${fmt(t.amount)} хуулах">${fmt(t.amount)}${icon('copy')}</button>
+        ${t.done ? `<span class="tx-sub">${esc(who.name)} · ${fmtTime(t.done.created_at)}</span>`
+          : t.partial ? `<span class="tx-sub">${fmt(t.partial)} аль хэдийн байршсан</span>` : ''}
       </div>
       ${t.done
-        ? `<button type="button" class="task-btn on" data-undone="${key}" aria-label="${esc(t.acc.name)}: байршуулсныг буцаах">✓</button>`
+        ? `<button type="button" class="task-btn on" data-undone="${key}" aria-label="${esc(t.acc.name)}: байршуулсныг буцаах">${icon('check')}</button>`
         : `<button type="button" class="task-btn" data-done="${key}" ${S.busy.has(key) || S.busy.has(`${r.id}:*`) ? 'disabled' : ''}>Байршуулсан</button>`}
     </li>`;
 }
@@ -1387,6 +1393,7 @@ function goTasks() {
   setView('home', false);
   const el = $('#tasks');
   if (el.hidden) return;
+  if (S.fresh) { S.taskOpen[S.fresh] = true; renderTasks(); }
   el.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'start' });
 }
 
@@ -1407,6 +1414,17 @@ function renderCoins() {
 const inMonth = (rows) => rows.filter((x) => monthKey(x.date) === S.month);
 const byNewest = (a, b) => b.date.localeCompare(a.date) || String(b.created_at).localeCompare(String(a.created_at));
 const shortDate = (d) => `${d.slice(5, 7)}-${d.slice(8, 10)}`;
+const WEEKDAYS = ['Ням', 'Даваа', 'Мягмар', 'Лхагва', 'Пүрэв', 'Баасан', 'Бямба'];
+/** Өнөөдөр, Өчигдөр, эсвэл "12-р сарын 21, Даваа" (товчоор 12/21) */
+function dayName(d, brief = false) {
+  if (d === todayISO()) return 'Өнөөдөр';
+  if (d === todayISO(new Date(Date.now() - 86_400_000))) return 'Өчигдөр';
+  if (brief) return `${+d.slice(5, 7)}/${+d.slice(8, 10)}`;
+  return `${+d.slice(5, 7)}-р сарын ${+d.slice(8, 10)}, ${WEEKDAYS[new Date(`${d}T12:00`).getDay()]}`;
+}
+/** Гүйлгээг өдрөөр нь бүлэглэнэ */
+const byDay = (kind, rows) => [...new Set(rows.map((r) => r.date))]
+  .map((d) => `<h3 class="day">${dayName(d)}</h3><ul class="list">${rows.filter((r) => r.date === d).map((r) => txRow(kind, r)).join('')}</ul>`).join('');
 
 function filteredExpenses() {
   return inMonth(S.expenses).filter((r) => S.filter === 'all' || r.created_by === S.filter);
@@ -1428,93 +1446,81 @@ function renderBreakdown() {
     .filter((a) => a.sum > 0);
 
   $('#breakdown').innerHTML = `
-    <div class="card-head"><h2>📊 Ангиллын задаргаа</h2><span class="pill">${monthLabel(S.month, false)}</span></div>
+    <div class="card-head"><h2>Юунд зарцуулсан</h2><b class="num">${fmt(total)}</b></div>
     ${filterBar()}
     ${by.length ? `<div class="cat-rows">${by.map((c) => `
       <div class="cat-row" style="${categoryStyle(c.key, theme)}">
         <span class="e">${c.emoji}</span>
         <div>
-          <div class="top"><span class="name">${c.name} <span class="muted">${Math.round((c.sum / total) * 100)}%</span></span><span class="num">${fmtSigned(c.sum, 'expense')}</span></div>
+          <div class="top"><span class="name">${c.name} <span class="muted">${Math.round((c.sum / total) * 100)}%</span></span><span class="num">${fmt(c.sum)}</span></div>
           <div class="bar"><i style="width:${(c.sum / max) * 100}%"></i></div>
         </div>
       </div>`).join('')}</div>
-      <div class="between" style="margin-top:12px"><span>Нийт</span><b class="num" style="color:var(--text)">${fmtSigned(total, 'expense')}</b></div>
       ${byAcc.length > 1 || byAcc[0]?.key !== 'household' ? `<div class="acc-split">${byAcc.map((a) => `
-        <div class="between"><span>${a.emoji} ${a.from}</span><span class="num">${fmtSigned(a.sum, 'expense')}</span></div>`).join('')}</div>` : ''}`
-    : '<p class="empty">Энэ сард зарлага алга 🌿</p>'}`;
+        <div class="between"><span>${a.from}</span><span class="num">${fmt(a.sum)}</span></div>`).join('')}</div>` : ''}`
+    : '<p class="empty">Энэ сард зарлага алга</p>'}`;
 }
 
 function txRow(kind, r) {
-  const c = kind === 'expense' ? categoryOf(r.category) : sourceOf(r.source);
+  const isExp = kind === 'expense';
+  const c = isExp ? categoryOf(r.category) : sourceOf(r.source);
   const a = adminOf(r.created_by);
-  const to = kind === 'income' ? directAccount(r) : null; // нэг дансанд шууд орсон орлого
-  const acc = kind === 'expense' ? expenseAccount(r) : 'household';
-  const tag = to ? `<span class="acc-tag" style="--c:${ACC[to].color}">${ACC[to].emoji} ${ACC[to].to}</span>`
-    : acc === 'household' ? '' : `<span class="acc-tag" style="--c:${ACC[acc].color}">${ACC[acc].emoji} ${ACC[acc].from}</span>`;
-  const tint = kind === 'expense' ? ` style="${categoryStyle(r.category, getTheme())}"` : '';
-  const catName = kind === 'expense' ? `<span class="tx-cat">${esc(c.name)}</span> · ` : '';
+  const to = isExp ? null : directAccount(r); // нэг дансанд шууд орсон орлого
+  const acc = isExp ? expenseAccount(r) : 'household';
+  const tag = to ? ACC[to].to : acc === 'household' ? '' : ACC[acc].from;
+  const tint = isExp ? ` style="${categoryStyle(r.category, getTheme())}"` : '';
+  const sub = [r.note ? esc(c.name) : '', tag ? `<span class="acc-tag" style="--c:${ACC[to || acc].color}">${tag}</span>` : '', esc(a.name)].filter(Boolean).join(' · ');
   return `
-    <li class="tx${kind === 'expense' ? ' has-cat' : ''}${r.pending ? ' pending' : ''}"${tint}>
-      <span class="tx-emoji${kind === 'expense' ? ' cat-tint' : ''}">${c.emoji}</span>
+    <li class="tx${r.pending ? ' pending' : ''}"${tint}>
+      <span class="tx-emoji${isExp ? ' cat-tint' : ''}" aria-hidden="true">${c.emoji}</span>
       <div class="tx-main">
         <div class="tx-title">${esc(r.note || c.name)}</div>
-        <div class="tx-sub">${tag}${catName}${shortDate(r.date)} · ${av(a, 'xs')} ${esc(a.name)} бүртгэсэн</div>
+        <div class="tx-sub">${sub}</div>
       </div>
-      <div class="tx-right">
-        <b class="tx-amt num ${kind === 'income' ? 'pos' : ''}">${fmtSigned(r.amount, kind)}</b>
-        <button type="button" class="del" data-del="${kind}:${r.id}" aria-label="Устгах">🗑️</button>
-      </div>
+      <b class="tx-amt num ${isExp ? '' : 'pos'}">${fmtSigned(r.amount, kind)}</b>
+      <button type="button" class="del" data-del="${kind}:${r.id}" aria-label="Устгах">${icon('trash')}</button>
     </li>`;
 }
 
 function renderExpenses() {
   const rows = filteredExpenses().sort(byNewest);
-  const total = rows.reduce((s, r) => s + r.amount, 0);
   $('#expenses').innerHTML = `
-    <div class="card-head"><h2>🧾 Зарлага <span class="muted num" style="font-size:13px">· ${rows.length}</span></h2><b class="num">${total ? fmtSigned(total, 'expense') : fmt(0)}</b></div>
-    ${rows.length ? `<ul class="list">${rows.map((r) => txRow('expense', r)).join('')}</ul>` : '<p class="empty">Бүртгэл алга</p>'}`;
+    <div class="card-head"><h2>Зарлага</h2><span class="hint">${rows.length} гүйлгээ</span></div>
+    ${rows.length ? byDay('expense', rows) : '<p class="empty">Бүртгэл алга</p>'}`;
 }
 
 function renderIncomes() {
   const rows = inMonth(S.incomes).sort(byNewest);
   const total = rows.reduce((s, r) => s + r.amount, 0);
   $('#incomes').innerHTML = `
-    <div class="card-head"><h2>💰 Орлого <span class="muted num" style="font-size:13px">· ${rows.length}</span></h2><b class="num pos">${total ? fmtSigned(total, 'income') : fmt(0)}</b></div>
-    ${rows.length ? `<ul class="list">${rows.map((r) => txRow('income', r)).join('')}</ul>` : '<p class="empty">Энэ сард орлого бүртгэгдээгүй</p>'}`;
+    <div class="card-head"><h2>Орлого</h2><b class="num pos">${total ? fmtSigned(total, 'income') : fmt(0)}</b></div>
+    ${rows.length ? byDay('income', rows) : '<p class="empty">Энэ сард орлого бүртгэгдээгүй</p>'}`;
 }
 
 // ---------- Түүх ----------
 function renderHistory() {
   const cur = currentMonth();
   const rows = S.ledger.filter((r) => r.month <= cur || r.income || r.spent).slice().reverse();
-  const last = S.ledger.filter((r) => r.month <= (S.month > cur ? S.month : cur)).at(-1);
+  const open = new Set($$('#history details[open]').map((d) => d.dataset.m));
+  const max = Math.max(1, ...rows.map((r) => Math.max(r.income, r.spent + r.fundSpent)));
   $('#history').innerHTML = `
-    <h2>📚 Сар бүрийн хуваарилалт</h2>
-    ${rows.length ? `
-      ${last ? `<div class="hist-total">
-      <span>Одоогийн үлдэгдэл</span>
-      ${ACCOUNTS.map((a) => `<b class="num ${last.balances[a.key] < 0 ? 'neg' : ''}" title="${a.name}">${a.emoji} ${fmt(last.balances[a.key])}</b>`).join('')}
-    </div>` : ''}
-    <ul class="hist">
-      ${rows.map((r) => `
-        <li class="${r.month === S.month ? 'sel' : ''}">
-          <div class="h-top">
-            <span>${monthLabel(r.month, r.month.slice(0, 4) !== cur.slice(0, 4))}</span>
-            <b class="num ${r.income ? 'pos' : 'muted'}">${r.income ? `+${fmt(r.income)}` : fmt(0)}</b>
-          </div>
-          <div class="h-sub">
-            ${ACCOUNTS.map((a) => `<span title="${a.name}">${a.emoji} ${fmt(r.alloc[a.key])}</span>`).join('')}
-            ${r.excess ? `<span>🎉 +${fmt(r.excess)}</span>` : ''}
-          </div>
-          <div class="h-sub">
-            <span>🧾 ${r.spent ? fmtSigned(r.spent, 'expense') : fmt(0)}</span>
-            ${r.fundSpent ? `<span>💸 ${fmtSigned(r.fundSpent, 'expense')}</span>` : ''}
-            <span class="${r.householdLeft < 0 ? 'neg' : 'pos'}">🌱 ${signed(r.householdLeft)}</span>
-          </div>
-        </li>`).join('')}
-    </ul>
-    <p class="note">🧾 өрхийн зарлага · 💸 зорилтот/эрсдэлийн данснаас гаргасан · 🌱 сарын эцэст өрхийн дансанд үлдсэн (дараа сард шилжинэ).</p>`
-    : '<p class="empty">Түүх хоосон байна</p>'}`;
+    <div class="card-head"><h2>Сар бүрээр</h2></div>
+    ${rows.length ? `<div class="hist">${rows.map((r) => {
+      const out = r.spent + r.fundSpent;
+      return `
+      <details data-m="${r.month}" ${open.has(r.month) ? 'open' : ''}>
+        <summary>
+          <span class="h-top"><b>${monthLabel(r.month, r.month.slice(0, 4) !== cur.slice(0, 4))}</b>${icon('down', 'chev')}</span>
+          <span class="h-line"><span>Орлого</span><i class="h-bar in" style="--w:${(r.income / max) * 100}%"></i><b class="num">${fmt(r.income)}</b></span>
+          <span class="h-line"><span>Зарлага</span><i class="h-bar out" style="--w:${(out / max) * 100}%"></i><b class="num">${fmt(out)}</b></span>
+        </summary>
+        <ul class="kv">
+          ${ACCOUNTS.map((a) => `<li><span>${a.to} хуваарилсан</span><b class="num">${fmt(r.alloc[a.key])}</b></li>`).join('')}
+          ${r.fundSpent ? `<li><span>Хуримтлалаас гаргасан</span><b class="num">${fmt(r.fundSpent)}</b></li>` : ''}
+          <li><span>Сарын эцэст өрхөд үлдсэн</span><b class="num ${r.householdLeft < 0 ? 'neg' : 'pos'}">${fmt(r.householdLeft)}</b></li>
+        </ul>
+      </details>`;
+    }).join('')}</div>` : '<p class="empty">Түүх хоосон байна</p>'}`;
 }
 
 function fmtTime(iso) {
@@ -1530,7 +1536,7 @@ function fmtTime(iso) {
 function renderAudit() {
   const rows = S.audit.slice(0, S.auditLimit);
   $('#audit').innerHTML = `
-    <div class="card-head"><h2>🕘 Үйлдлийн бүртгэл</h2><span class="hint">Хэн, хэзээ, юу хийсэн</span></div>
+    <div class="card-head"><h2>Хэн юу хийсэн</h2></div>
     ${rows.length ? `<ul class="list">${rows.map((l) => {
       const a = adminOf(l.user_id);
       return `
@@ -1542,7 +1548,7 @@ function renderAudit() {
           </div>
         </li>`;
     }).join('')}</ul>
-    ${S.audit.length > S.auditLimit ? '<button type="button" class="btn block" id="audit-more" style="margin-top:8px">Цааш харах ↓</button>' : ''}`
+    ${S.audit.length > S.auditLimit ? '<button type="button" class="btn block" id="audit-more" style="margin-top:8px">Цааш харах</button>' : ''}`
     : '<p class="empty">Одоогоор үйлдэл алга</p>'}`;
 }
 
@@ -1604,23 +1610,23 @@ function renderAchievements() {
   $('#achievements').innerHTML = `
     <div class="ach-head">
       <div class="ach-head-text">
-        <h2>🏆 Бидний амжилтууд</h2>
+        <h2>Бидний амжилтууд</h2>
         <small>${list.length ? `${list.length} дурсамж хадгалагдсан` : 'Хамтдаа бүтээсэн мөчүүд'}</small>
       </div>
-      <button type="button" class="ach-add" data-ach-add aria-label="Амжилт нэмэх">＋<span class="lbl"> Нэмэх</span></button>
+      <button type="button" class="ach-add" data-ach-add aria-label="Амжилт нэмэх">${icon('plus')}<span class="lbl">Нэмэх</span></button>
     </div>
 
     <div class="stats">
-      ${tile('🏆', st.goal, 'Зорилт')}
-      ${tile('🔥', st.streak, 'Дараалсан')}
-      ${tile('🎉', st.excess, 'Илүүдэл')}
-      ${tile('🌿', st.clean, 'Хэмнэлт')}
+      ${tile('🏆', st.goal, 'зорилт биелсэн сар')}
+      ${tile('🔥', st.streak, 'сар дараалсан')}
+      ${tile('🎉', st.excess, 'илүүдэлтэй сар')}
+      ${tile('🌿', st.clean, 'хэмнэсэн сар')}
     </div>
     ${st.next ? `
       <div class="milestone">
-        <div class="ms-row"><span>💎 Хуримтлал <b class="num">${fmt(st.saved)}</b></span><span class="muted">🔒 ${fmt(st.next)}</span></div>
+        <div class="ms-row"><span>Хуримтлал</span><b class="num">${fmt(st.saved)}</b></div>
         <div class="bar"><i style="width:${pct(st.saved, st.next)}%"></i></div>
-        <small>Дараагийн босго хүртэл ${fmt(st.next - st.saved)} үлдлээ</small>
+        <small>${fmt(st.next)} хүртэл ${fmt(st.next - st.saved)} үлдлээ</small>
       </div>` : ''}
 
     ${S.achievementsMissing ? '<p class="note">⚠️ Зураг нэмэх одоогоор боломжгүй.</p>' : ''}
@@ -1839,12 +1845,11 @@ async function renderNotif() {
   const st = S.store.mode === 'demo' ? 'demo' : await pushState();
   const [label, note] = st === 'demo' ? ['Мэдэгдэл унтраалттай', 'Энэ горимд мэдэгдэл ирэхгүй.'] : NOTIF_TEXT[st];
   box.innerHTML = `
-    <h2>🔔 Мэдэгдэл</h2>
     <div class="notif-row"><b>${label}</b></div>
     <p class="note">${note}</p>
     <div class="btn-row">
-      ${st === 'off' ? '<button type="button" class="btn primary block" id="push-on">🔔 Мэдэгдэл асаах</button>' : ''}
-      ${st === 'on' ? '<button type="button" class="btn" id="push-test" style="flex:1">📨 Туршиж үзэх</button><button type="button" class="btn" id="push-off">Унтраах</button>' : ''}
+      ${st === 'off' ? '<button type="button" class="btn primary block" id="push-on">Мэдэгдэл асаах</button>' : ''}
+      ${st === 'on' ? '<button type="button" class="btn" id="push-test" style="flex:1">Туршиж үзэх</button><button type="button" class="btn" id="push-off">Унтраах</button>' : ''}
     </div>`;
 }
 
@@ -1867,10 +1872,10 @@ function renderMusic() {
   const mini = $('#yt-mini');
   const down = on && musicUnavailable(); // YouTube ачаалагдаагүй
   const stage = $('#yt-stage');
-  if (stage) stage.hidden = document.body.dataset.view === 'home' || !on || down;
+  if (stage) stage.hidden = document.body.dataset.view !== 'more' || !on || down;
   mini.classList.toggle('off', !on || down);
   mini.classList.toggle('wait', waiting && !down);
-  mini.querySelector('.yt-badge').textContent = down ? '⚠️' : !on ? '🔇' : waiting ? '🔊' : '⏭';
+  mini.querySelector('.yt-badge').innerHTML = icon(down ? 'warn' : !on ? 'mute' : waiting ? 'volume' : 'next');
   const btn = $('#music-btn');
   btn.title = !on ? 'Хөгжим асаах' : waiting ? 'Дарж дууг гаргах' : `${song.title} · дарвал дараагийн дуу`;
   btn.setAttribute('aria-label', btn.title);
@@ -1883,38 +1888,35 @@ function renderMusic() {
   const pref = musicMoodPref();
   const mood = MOODS.find((m) => m.key === currentMood());
   const linksOpen = $('#music-card details')?.open ? 'open' : '';
-  const status = !on ? '🔇 Унтраалттай'
-    : musicUnavailable() ? '⚠️ YouTube ачаалагдсангүй — интернэтээ шалгана уу'
-    : playing ? `🎶 ${esc(song.title)}`
-    : '🔊 Дэлгэц дээр хүрэхэд дуу гарна';
+  const status = !on ? 'Унтраалттай'
+    : musicUnavailable() ? 'YouTube ачаалагдсангүй. Интернэтээ шалгана уу.'
+    : playing ? esc(song.title)
+    : 'Дэлгэц дээр хүрэхэд дуу гарна';
   box.innerHTML = `
-    <h2>🎵 Хөгжим</h2>
-    <div class="music-now"><b>${status}</b>${on ? `<small>${mood.emoji} ${mood.name}</small>` : ''}</div>
+    <div class="music-now"><b>${status}</b>${on ? `<small>${mood.name}</small>` : ''}</div>
     ${on ? `
     <div class="mood-pick" role="radiogroup" aria-label="Уур амьсгал">
-      <button type="button" role="radio" data-music-mood="auto" aria-checked="${pref === 'auto'}">🕐 Цагаар</button>
-      ${MOODS.map((m) => `<button type="button" role="radio" data-music-mood="${m.key}" aria-checked="${pref === m.key}">${m.emoji} ${m.name.split(' ·')[0]}</button>`).join('')}
+      <button type="button" role="radio" data-music-mood="auto" aria-checked="${pref === 'auto'}">Цагаар</button>
+      ${MOODS.map((m) => `<button type="button" role="radio" data-music-mood="${m.key}" aria-checked="${pref === m.key}">${m.name.split(' ·')[0]}</button>`).join('')}
     </div>
     <label class="vol-row">
-      <span aria-hidden="true">🔈</span>
+      ${icon('volume')}
       <input type="range" id="music-vol" min="0" max="100" step="5" value="${vol}" aria-label="Дууны хэмжээ">
-      <span aria-hidden="true">🔊</span>
     </label>
     <details ${linksOpen}>
-      <summary>🔗 Өөрсдийн YouTube жагсаалт</summary>
+      <summary>Өөрсдийн YouTube жагсаалт</summary>
       <div class="yt-links">
-        ${MOODS.map((m) => `<label>${m.emoji} ${m.name}
+        ${MOODS.map((m) => `<label>${m.name}
           <input type="url" inputmode="url" data-yt-link="${m.key}" value="${esc(customLink(m.key))}" placeholder="Хоосон бол алдартай дуунууд" autocomplete="off">
         </label>`).join('')}
       </div>
       <p class="note">YouTube playlist эсвэл видеоны холбоосыг хуулж тавина (хэд хэдэн видеог зайгаар). Энэ утсанд хадгалагдана.</p>
     </details>` : ''}
     <div class="btn-row">
-      ${on ? '<button type="button" class="btn" id="music-next" style="flex:1">⏭️ Дараагийн дуу</button>' : ''}
-      <button type="button" class="btn ${on ? '' : 'primary block'}" id="music-toggle">${on ? '🔇 Унтраах' : '🎵 Хөгжим асаах'}</button>
+      ${on ? '<button type="button" class="btn" id="music-next" style="flex:1">Дараагийн дуу</button>' : ''}
+      <button type="button" class="btn ${on ? '' : 'primary block'}" id="music-toggle">${on ? 'Унтраах' : 'Хөгжим асаах'}</button>
     </div>
-    <p class="note">🕐 Цагаар: 🌅 өглөө (5–11) · ☀️ өдөр урам зориг (11–17) · 🌆 үдэш романтик (17–21) · 🌙 шөнө тайван (21–5).
-    Апп нээгдэхэд дуугүй эхэлж, дэлгэцэнд анх хүрэхэд дуу гарна (утасны хөтөч ингэж шаарддаг). Тоглуулагч дэлгэцийн өргөнийг дагаж 16:9 харагдана. Дээд мөрний товч дууг гаргаж, дахин дарвал дараагийн дуу.</p>`;
+    <p class="note">“Цагаар” сонговол өглөө, өдөр, үдэш, шөнөөр дуу нь солигдоно. Дээд мөрний товчоор дараагийн дууг тоглуулна.</p>`;
 }
 
 function playNext() {
@@ -1928,9 +1930,9 @@ function renderIncomeTypes() {
   const box = $('#income-types');
   if (!box) return;
   box.innerHTML = `
-    <h2>💼 Орлогын төрөл</h2>
-    <p class="note" style="margin-top:4px">Нэр болон хуваарилалтыг хэн нь ч сольж болно. Өөрчлөлт зөвхөн цаашид бүртгэх орлогод үйлчилнэ.</p>
-    ${S.incomeTypesMissing ? '<p class="note">⚠️ Орлогын төрөл одоогоор засагдахгүй.</p>' : ''}
+    <h3>Орлогын төрөл</h3>
+    <p class="note">Төрөл бүрийг өөрийн хувиар хувааж болно. Зөвхөн цаашид бүртгэх орлогод үйлчилнэ.</p>
+    ${S.incomeTypesMissing ? '<p class="note">Орлогын төрөл одоогоор засагдахгүй.</p>' : ''}
     <ul class="list">
       ${INCOME_SOURCES.map((s) => {
         const t = S.incomeTypes.find((x) => x.key === s.key);
@@ -1940,9 +1942,9 @@ function renderIncomeTypes() {
           <span class="tx-emoji">${s.emoji}</span>
           <div class="tx-main">
             <div class="tx-title">${esc(s.name)}</div>
-            <div class="tx-sub">${s.alloc ? `📐 ${allocLabel(s.alloc)}` : `📐 Стандарт дүрэм · ${esc(goalShort())}`}${who ? `<br>${av(who, 'xs')} ${esc(who.name)} · ${fmtTime(t.updated_at)}` : ''}</div>
+            <div class="tx-sub">${s.alloc ? allocLabel(s.alloc) : 'Ерөнхий дүрмээр'}${who ? `<br>${av(who, 'xs')} ${esc(who.name)} · ${fmtTime(t.updated_at)}` : ''}</div>
           </div>
-          <button type="button" class="btn small" data-edit-type="${s.key}">✏️ Засах</button>
+          <button type="button" class="btn small" data-edit-type="${s.key}">Засах</button>
         </li>`;
       }).join('')}
     </ul>`;
@@ -1950,7 +1952,7 @@ function renderIncomeTypes() {
 
 function openTypeSheet(key) {
   if (S.incomeTypesMissing) {
-    toast('⚠️ Орлогын төрөл одоогоор засагдахгүй.', { kind: 'err', ms: 6000 });
+    toast('Орлогын төрөл одоогоор засагдахгүй.', { kind: 'err', ms: 6000 });
     return;
   }
   const s = sourceOf(key);
@@ -2060,12 +2062,11 @@ function renderMore() {
   const dataCard = $('#data-card');
   if (dataCard) dataCard.innerHTML = renderDataSettings({ demo });
   $('#profile').innerHTML = `
-    <h2>👤 Профайл</h2>
     <div class="profile">
       <label class="avatar-pick" title="Зураг солих">
         <input type="file" id="avatar-file" accept="image/*" hidden>
         ${av(S.me, 'xl')}
-        <span class="avatar-cam" aria-hidden="true">📷</span>
+        <span class="avatar-cam" aria-hidden="true">${icon('camera')}</span>
       </label>
       <div style="min-width:0">
         <b class="profile-name">${esc(S.me.name)}</b>
@@ -2073,16 +2074,16 @@ function renderMore() {
       </div>
     </div>
     <div class="btn-row">
-      <label class="btn" for="avatar-file" style="flex:1">📷 Профайл зураг солих</label>
+      <label class="btn" for="avatar-file" style="flex:1">Зураг солих</label>
       ${S.me.avatar_url ? '<button type="button" class="btn" id="avatar-remove">Арилгах</button>' : ''}
     </div>
-    <div class="btn-row"><button type="button" class="btn block" id="logout">🚪 Гарах</button></div>
     ${demo ? '' : `<div class="invite-box">
-      <h3>🔗 Урилга</h3>
-      <p class="note">Нэг удаагийн код, 7 хоног хүчинтэй. Хүлээн авагч шинээр бүртгүүлээд кодоо оруулна.</p>
-      <button type="button" class="btn block" id="invite-create">Урилгын код үүсгэх</button>
-      ${S.inviteCode ? `<p class="invite-code" id="invite-code">${esc(S.inviteCode)}</p><button type="button" class="btn" id="invite-copy">Код хуулах</button>` : ''}
-    </div>`}`;
+      <h3>Гэр бүлийн хүн урих</h3>
+      <p class="note">Код үүсгээд явуулна. Тэр хүн бүртгүүлээд кодоо оруулна. 7 хоног, нэг удаа хүчинтэй.</p>
+      ${S.inviteCode ? `<p class="invite-code" id="invite-code">${esc(S.inviteCode)}</p><button type="button" class="btn primary block" id="invite-copy">Код хуулах</button>` : ''}
+      <button type="button" class="btn block" id="invite-create">${S.inviteCode ? 'Шинэ код үүсгэх' : 'Урилгын код үүсгэх'}</button>
+    </div>`}
+    <button type="button" class="linkish" id="logout">${icon('logout')} Гарах</button>`;
 
   renderNotif();
   renderMusic();
@@ -2091,23 +2092,19 @@ function renderMore() {
   const goal = goalTarget();
   const manage = canManageHousehold();
   $('#rules').innerHTML = `
-    <h2>📐 Хуваарилалтын дүрэм</h2>
     <form id="goal-form" class="goal-form">
-      <label for="goal-target">Сарын зорилт</label>
-      <input class="field" id="goal-target" inputmode="numeric" autocomplete="off" value="${fmtNum(goal)}" aria-label="Сарын зорилт" ${manage ? '' : 'readonly'}>
-      ${manage ? '<button type="submit" class="btn block">Зорилт хадгалах</button>' : '<p class="note">Зорилтыг өрхийн эзэн эсвэл админ өөрчилнө.</p>'}
+      <label for="goal-target">Сарын орлогын зорилт</label>
+      <input class="field" id="goal-target" inputmode="numeric" autocomplete="off" value="${fmtNum(goal)}" ${manage ? '' : 'readonly'}>
+      ${manage ? '<button type="submit" class="btn">Хадгалах</button>' : '<p class="note">Өрхийн эзэн эсвэл админ өөрчилнө.</p>'}
     </form>
-    <ul class="rule-list">${ACCOUNTS.map((a) => `<li><span>${a.emoji} ${a.name}</span><b>${a.pct}%</b><span class="num muted">${fmt((goal * a.pct) / 100)}</span></li>`).join('')}</ul>
-    <p class="note">Сарын орлого ${esc(goalShort())} хүртэл дээрх хувиар, илүүдэл нь 🎯 🛡️ дансанд тэнцүү хуваагдана.</p>
+    <h3>${esc(goalShort())} хүртэлх орлогыг ингэж хуваана</h3>
+    <ul class="rule-list">${ACCOUNTS.map((a) => `<li style="--c:${a.color}"><span>${a.name}</span><b>${a.pct}%</b><span class="num muted">${fmt((goal * a.pct) / 100)}</span></li>`).join('')}</ul>
     <details>
-      <summary>Дэлгэрэнгүй</summary>
-    <p class="note">• <b>${esc(goalShort())}ас илүү</b> бол илүүдлийг 🎯 Зорилтот, 🛡️ Эрсдэлийн санд <b>тэнцүү</b> (20:20 → 50% / 50%) нэмнэ.
-      Жишээ: 600,000₮ илүүдэл → 🎯 +300,000, 🛡️ +300,000.</p>
-    <p class="note">• 🏦 Хадгаламж, ✈️ Аялал дансууд 🎯 <b>Зорилтот</b> дансанд нэгдсэн — өмнөх үлдэгдэл, зарлага нь Зорилтот дансанд нийлж тооцогдоно.</p>
-    <p class="note">• <b>${esc(goalShort())}ас бага</b> бол дээрх хувиар хуваана. Бутархай үлдэгдэл 🛡️ эрсдэлийн санд.</p>
-    <p class="note">• 💼 Орлогын төрөл бүрт <b>өөрийн хувь</b> тохируулж болно (дээрх “Орлогын төрөл” хэсэг). Тэр төрлийн орлого сарын зорилтын дүрэмд орохгүй, шууд тохируулсан хувиар хуваагдана.</p>
-    <p class="note">• 🏠 Өрхийн дансны үлдэгдэл дараа сард шилжинэ, хэтэрсэн бол дараа сараас хасагдана. 🎯 Зорилтот, 🛡️ Эрсдэлийн сан хуримтлагдана.</p>
-    <p class="note">• 💸 Зарлага бүртгэхдээ <b>“Аль данснаас”</b>-ыг сонгоно. 🎯 🛡️ данснаас гаргасан зарлага тухайн дансны хуримтлалаас хасагдана, өрхийн дансанд нөлөөлөхгүй.</p>
+      <summary>Яаж тооцдог вэ</summary>
+      <p class="note"><b>Зорилтоос илүү орлого:</b> илүү хэсэг нь Зорилтот, Эрсдэлийн санд тэнцүү хуваагдана.</p>
+      <p class="note"><b>Өрхийн данс:</b> үлдсэн мөнгө дараа сард шилжинэ. Хэтэрсэн бол дараа сараас хасагдана.</p>
+      <p class="note"><b>Зорилтот, Эрсдэлийн сан:</b> хуримтлагдана. Эндээс зарлага гаргахад зөвхөн тухайн дансаас хасагдана.</p>
+      <p class="note"><b>Өөрийн хувьтай төрөл:</b> сарын зорилтод орохгүй, шууд тохируулсан хувиар хуваагдана.</p>
     </details>`;
 
   $$('#theme-seg button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.themeSet === getTheme())));
@@ -2131,8 +2128,8 @@ function renderMotionToggle() {
   const on = !reducedNow && !motionPrefOff() && motionEnabled();
   host.innerHTML = `
     <div>
-      <b>🍂 Хөдөлгөөн</b>
-      <p class="note">${reducedNow ? 'Утасны тохиргоо хөдөлгөөнийг багасгасан тул навч, цас унтарсан.' : 'Навч, цас, бороо товч болон текст дээр давхцахгүй.'}</p>
+      <b>Хөдөлгөөн</b>
+      <p class="note">${reducedNow ? 'Утасны тохиргоо хөдөлгөөнийг багасгасан тул навч, цас унтарсан.' : 'Навч, цас, бороо хөдөлнө.'}</p>
     </div>
     <button type="button" id="motion-toggle" data-motion-toggle aria-pressed="${on}" ${reducedNow ? 'disabled' : ''}>${reducedNow ? 'Унтраалттай' : on ? 'Асаалттай' : 'Унтраалттай'}</button>`;
 }
@@ -2242,11 +2239,11 @@ function teamLabel() {
 function chatHead() {
   const others = (S.store.admins || []).filter((a) => a.user_id !== S.me?.user_id);
   if (others.length === 1) {
-    return `${av(others[0], 'md')}<div><h2>${esc(others[0].name)}</h2><p class="hint">💬 Шууд харагдана</p></div>`;
+    return `${av(others[0], 'md')}<div><h2>${esc(others[0].name)}</h2><p class="hint">Бичмэгц шууд харагдана</p></div>`;
   }
   const title = S.store.household?.name || 'Чат';
   const hint = others.length ? `${others.length + 1} гишүүн · шууд харагдана` : 'Өрхийн чат';
-  return `<div><h2>💬 ${esc(title)}</h2><p class="hint">${hint}</p></div>`;
+  return `<div><h2>${esc(title)}</h2><p class="hint">${hint}</p></div>`;
 }
 
 function renderChatBadge() {
@@ -2428,7 +2425,7 @@ function toast(msg, { undo, kind = '', ms } = {}) {
   };
   if (undo) el.querySelector('button').addEventListener('click', () => { close(); undo(); }, { once: true });
   box.appendChild(el);
-  while (box.children.length > 2) box.firstElementChild.remove();
+  while (box.children.length > 1) box.firstElementChild.remove(); // агуулга халхлахгүй: нэг удаад нэг
   setTimeout(close, dur);
 }
 
@@ -2591,6 +2588,12 @@ function wireGlobal() {
     renderAll();
   }));
 
+  // Нээж хаасан даалгаврыг дахин зурахад хэвээр үлдээнэ (toggle нь bubble хийдэггүй)
+  document.addEventListener('click', (e) => {
+    const g = e.target.closest('.tgroup > summary')?.parentElement;
+    if (g) S.taskOpen[g.dataset.income] = !g.open;
+  });
+
   // Устгах, шүүх, жишээ өгөгдөл — event delegation
   document.addEventListener('click', async (e) => {
     const f = e.target.closest('[data-filter]');
@@ -2609,6 +2612,7 @@ function wireGlobal() {
     const cp = e.target.closest('[data-copy]');
     if (cp) return copyAmount(Number(cp.dataset.copy));
 
+    if (e.target.closest('[data-first-income]')) { $('#quick [data-kind="income"]').click(); $('#amount').focus(); return; }
     if (e.target.closest('[data-ach-add]')) return openAchSheet();
     const ao = e.target.closest('[data-ach-open]');
     if (ao) return openViewer(ao.dataset.achOpen);

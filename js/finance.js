@@ -6,7 +6,7 @@ export const TARGET = 4_000_000;
 
 export const ACCOUNTS = [
   { key: 'household', name: 'Өрхийн хэрэглээ', short: 'Өрх',       emoji: '🏠', pct: 60, color: '#f2c14e', from: 'Өрхийн данснаас', to: 'Өрхийн дансанд' },
-  { key: 'goal',      name: 'Зорилтот',        short: 'Зорилт',    emoji: '🎯', pct: 20, color: '#b388ff', from: 'Зорилтот данснаас', to: 'Зорилтот дансанд' },
+  { key: 'goal',      name: 'Зорилтот',        short: 'Зорилтот',   emoji: '🎯', pct: 20, color: '#b388ff', from: 'Зорилтот данснаас', to: 'Зорилтот дансанд' },
   { key: 'risk',      name: 'Эрсдэлийн сан',   short: 'Эрсдэл',    emoji: '🛡️', pct: 20, color: '#ff7a59', from: 'Эрсдэлийн сангаас', to: 'Эрсдэлийн санд' },
 ];
 

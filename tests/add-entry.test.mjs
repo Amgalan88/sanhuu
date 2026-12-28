@@ -181,6 +181,9 @@ test('income can go straight into one account instead of being split', async () 
     await page.waitForFunction(() => document.querySelector('#app') && !document.querySelector('#app').hidden && document.body.dataset.view === 'home', { timeout: 15000 });
 
     await page.click('#quick [data-kind="income"]');
+    // Маягт нээгдэж дээш гүйнэ: "Хадгалах" доод цэсний ард үлдэх ёсгүй
+    await page.waitForFunction(() => document.querySelector('#save').getBoundingClientRect().bottom <= document.querySelector('.tabbar').getBoundingClientRect().top, { timeout: 3000 });
+    await new Promise((r) => setTimeout(r, 300));
     const accs = await page.$eval('#accs', (el) => ({
       hidden: el.hidden,
       label: el.querySelector('.accs-label')?.textContent,
