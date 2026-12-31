@@ -52,7 +52,7 @@ test('logged-in household owner sees the inline add form on Home and saves throu
         req.abort().catch(() => {});
         return;
       }
-      if (url.startsWith('https://cdn.jsdelivr.net/npm/@supabase/supabase-js')) {
+      if (url.includes('/vendor/supabase-js-')) {
         req.respond({
           status: 200,
           contentType: 'application/javascript; charset=utf-8',
@@ -155,7 +155,7 @@ test('income can go straight into one account instead of being split', async () 
       let host = '';
       try { host = new URL(url).hostname; } catch { /* data urls */ }
       if (host.endsWith('supabase.co')) { req.abort().catch(() => {}); return; }
-      if (url.startsWith('https://cdn.jsdelivr.net/npm/@supabase/supabase-js')) {
+      if (url.includes('/vendor/supabase-js-')) {
         req.respond({ status: 200, contentType: 'application/javascript; charset=utf-8', headers: { 'Access-Control-Allow-Origin': '*' }, body: mockSupabaseModule() }).catch(() => {});
         return;
       }

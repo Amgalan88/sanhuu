@@ -26,6 +26,7 @@ done
 run supabase/migrations/20261231120000_household_alloc_rules.sql
 run supabase/migrations/20261231140000_custom_items.sql
 run supabase/migrations/20261231160000_billing.sql
+run supabase/migrations/20270101090000_anon_no_tables.sql
 run tests/sql/60_isolation.sql
 run tests/sql/70_billing.sql
 

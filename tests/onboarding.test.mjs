@@ -169,7 +169,7 @@ async function withPage(hash, run) {
         req.abort().catch(() => {});
         return;
       }
-      if (url.startsWith('https://cdn.jsdelivr.net/npm/@supabase/supabase-js')) {
+      if (url.includes('/vendor/supabase-js-')) {
         req.respond({
           status: 200,
           contentType: 'application/javascript; charset=utf-8',

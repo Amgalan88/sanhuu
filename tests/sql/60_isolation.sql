@@ -505,3 +505,16 @@ begin
 end
 $items_b$;
 reset role;
+
+-- Нэвтрээгүй хүн ямар ч хүснэгтэд (одоогийн болон шинэ) эрхгүй.
+create table public.anon_probe (id int);
+do $anon$
+declare t text;
+begin
+  select string_agg(c.relname, ', ') into t from pg_class c
+   where c.relnamespace = 'public'::regnamespace and c.relkind in ('r','v','m','p')
+     and has_table_privilege('anon', c.oid, 'select,insert,update,delete');
+  if t is not null then raise exception 'anon still has table privileges: %', t; end if;
+end
+$anon$;
+drop table public.anon_probe;

@@ -74,7 +74,7 @@ export class SupabaseStore {
   }
 
   async init() {
-    const { createClient } = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm');
+    const { createClient } = await import('../vendor/supabase-js-2.120.1.js');
     this.sb = createClient(this.url, this.key, { auth: { persistSession: true, autoRefreshToken: true } });
     this.recovery = false;
     const hash = new URLSearchParams(location.hash.replace(/^#/, ''));

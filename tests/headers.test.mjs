@@ -16,8 +16,8 @@ test('vercel.json sends the closed-beta security headers', () => {
   assert.match(csp, /wss:\/\/evtawdwjlwniwjjimkfh\.supabase\.co/);
   assert.match(csp, /https:\/\/fonts\.googleapis\.com/);
   assert.match(csp, /https:\/\/fonts\.gstatic\.com/);
-  assert.match(csp, /https:\/\/cdn\.jsdelivr\.net/);
-  assert.match(csp, /https:\/\/cdnjs\.cloudflare\.com/);
+  assert.doesNotMatch(csp, /jsdelivr|cdnjs|unpkg/, 'session-handling code must come from our own site only');
+  assert.equal(headers['X-Content-Type-Options'], 'nosniff');
   assert.match(csp, /https:\/\/www\.youtube\.com/);
   assert.match(csp, /https:\/\/www\.youtube-nocookie\.com/);
   assert.match(csp, /frame-ancestors 'none'/);
@@ -27,4 +27,14 @@ test('vercel.json sends the closed-beta security headers', () => {
   assert.match(headers['Permissions-Policy'], /camera=\(\)/);
   assert.match(headers['Permissions-Policy'], /microphone=\(\)/);
   assert.match(headers['Permissions-Policy'], /geolocation=\(\)/);
+});
+
+test('no third-party CDN code is loaded, and vendored files exist', () => {
+  const html = readFileSync(join(root, 'index.html'), 'utf8');
+  const store = readFileSync(join(root, 'js/store.js'), 'utf8');
+  assert.doesNotMatch(html, /<script[^>]+src="https?:/);
+  assert.doesNotMatch(store, /import\(['"]https?:/);
+  for (const [, file] of [...html.matchAll(/src="(vendor\/[^"]+)"/g), ...store.matchAll(/import\('\.\.\/(vendor\/[^']+)'/g)]) {
+    assert.ok(readFileSync(join(root, file)).length > 1000, file);
+  }
 });
