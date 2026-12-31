@@ -47,10 +47,10 @@ test('[mocked] consent row stores the user, time, and policy version', () => {
     version: LEGAL.policyVersion,
     acceptedAt: '2026-11-23T03:00:00.000Z',
   });
-  assert.equal(LEGAL.policyVersion, 'draft-2');
+  assert.equal(LEGAL.policyVersion, 'draft-3');
   assert.deepEqual(row, {
     user_id: 'user-1',
-    policy_version: 'draft-2',
+    policy_version: 'draft-3',
     accepted_at: '2026-11-23T03:00:00.000Z',
   });
   assert.throws(() => consentRecord({ userId: '', version: 'draft-1', acceptedAt: 't' }));
@@ -234,7 +234,7 @@ test('[mocked] legal pages name the individual, drop the phone, and leave the da
     assert.match(doc.text, /\[ОГНОО\]/);
     assert.deepEqual(
       [...doc.html.matchAll(/<mark class="legal-ph">([^<]*)<\/mark>/g)].map((mark) => mark[1]),
-      ['[ОГНОО]'],
+      doc === terms ? ['[ОГНОО]', '[БУЦААЛТЫН НӨХЦӨЛ]'] : ['[ОГНОО]'], // буцаалтын нөхцөлийг эзэн шийднэ
     );
   }
   assert.match(privacy.text, /30 хоногийн дотор хариу өгнө/);

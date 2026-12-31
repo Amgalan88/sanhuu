@@ -97,6 +97,46 @@ test('new user finishes phone, verify, and household name, then sees the empty H
     assert.equal(rpc.args.p_display_name, 'Сараа');
 }));
 
+test('with billing on, a new household sees the price, pays on Byl, comes back, and gets in', () => withPage('', async (page) => {
+  await page.evaluate(() => {
+    localStorage.bill = JSON.stringify({ enabled: true, price: 9999, active: false, paid_until: null });
+    localStorage.mockHh = '1';
+  });
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('#pay-go');
+  assert.equal(await page.$eval('#app', (el) => el.hidden), true, 'the app is open without payment');
+  assert.match(await page.$eval('.pay', (el) => el.textContent), /9,999₮/);
+  assert.equal(await page.$('#pay-skip'), null);
+  await page.click('#pay-check');
+  await page.waitForFunction(() => /хараахан орж ирээгүй/.test(document.querySelector('#pay-note').textContent));
+  const home = page.url();
+  await page.click('#pay-go');
+  await page.waitForFunction(() => location.hostname === 'byl.mn');
+  await page.goto(`${home}?paid=1`, { waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => document.querySelector('#pay-note')?.textContent.includes('хараахан'));
+  assert.equal(await page.evaluate(() => location.search), '');
+  await page.evaluate(() => { localStorage.bill = JSON.stringify({ enabled: true, price: 9999, active: true, paid_until: '2099-01-02T03:04:05Z' }); });
+  await page.click('#pay-check');
+  await page.waitForFunction(() => document.body.dataset.view === 'home' && !document.querySelector('#app').hidden);
+  assert.match(await page.$eval('.toast', (el) => el.textContent), /2099 оны 1-р сарын 2/);
+  assert.equal(await page.$eval('#billing-note', (el) => el.hidden), true);
+}));
+
+test('an expired household can still look, and is asked to renew', () => withPage('', async (page) => {
+  await page.evaluate(() => {
+    localStorage.bill = JSON.stringify({ enabled: true, price: 9999, active: false, paid_until: '2026-01-02T03:04:05Z' });
+    localStorage.mockHh = '1';
+  });
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('#pay-skip');
+  await page.click('#pay-skip');
+  await page.waitForFunction(() => !document.querySelector('#billing-note').hidden && !document.querySelector('#app').hidden);
+  await page.click('#billing-note [data-renew]');
+  await page.waitForSelector('#pay-go');
+  await page.click('#pay-skip');
+  await page.waitForFunction(() => document.body.dataset.view === 'home' && !document.querySelector('#app').hidden);
+}));
+
 async function withPage(hash, run) {
   const chrome = [
     process.env.CHROME_PATH,
@@ -137,6 +177,7 @@ async function withPage(hash, run) {
         }).catch(() => {});
         return;
       }
+      if (host === 'byl.mn') return void req.respond({ status: 200, contentType: 'text/html', body: 'byl' }).catch(() => {});
       req.continue().catch(() => {});
     });
     await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
@@ -188,8 +229,8 @@ function startServer() {
 
 function mockSupabaseModule() {
   return `
-let sessionUser = null;
-let joined = false;
+let joined = Boolean(localStorage.mockHh);
+let sessionUser = joined ? ${JSON.stringify(USER)} : null;
 let hhName = '';
 let displayName = 'Гишүүн';
 const USER = ${JSON.stringify(USER)};
@@ -240,6 +281,7 @@ export function createClient() {
     rpc(name, args) {
       window.__rpcs = window.__rpcs || [];
       window.__rpcs.push({ name, args });
+      if (name.startsWith('billing_') && localStorage.bill) return Promise.resolve({ data: JSON.parse(localStorage.bill), error: null });
       if (name === 'create_household' || name === 'join_household') {
         joined = true;
         hhName = args?.p_name || 'Урилгаар';
@@ -253,6 +295,11 @@ export function createClient() {
     functions: {
       invoke(_name, opts) {
         const body = opts?.body || {};
+        if (_name === 'byl') {
+          const bill = JSON.parse(localStorage.bill);
+          const data = body.action === 'pay' ? { url: 'https://byl.mn/h/checkout/1/x' } : { active: bill.active, paidUntil: bill.paid_until, paid: false };
+          return Promise.resolve({ data, error: null });
+        }
         if (body.action === 'start') {
           return Promise.resolve({ data: { challenge: {
             challengeId: '11111111-1111-4111-8111-111111111111',

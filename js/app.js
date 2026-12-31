@@ -31,6 +31,7 @@ import {
   authGate, householdNameError, personNameError, inviteCodeError,
   inviteFromHash, inviteText, saveSentInvite, loadSentInvite, pendingInvite, setPendingInvite,
 } from './household.js';
+import { billingState, canRenew, noticeText, priceLine, renderPay, safePayUrl, untilLabel } from './billing.js';
 import { LEGAL } from './legal-config.js';
 import { CONSENT_REQUIRED, consentCheckboxHtml, signupAllowed } from './consent.js';
 import { downloadFiles, exportFiles } from './export.js';
@@ -145,6 +146,7 @@ function clearPhoneTimers() {
 // ============================================================
 // Эхлэл
 // ============================================================
+let payReturn = '';
 paintIcons();
 boot();
 
@@ -153,6 +155,11 @@ async function boot() {
   if (invited) {
     setPendingInvite(invited);
     history.replaceState(null, '', location.pathname + location.search); // код хаягийн мөрөнд үлдэхгүй
+  }
+  const query = new URLSearchParams(location.search);
+  if (query.has('paid') || query.has('tolbor')) { // Byl-ээс буцаж ирсэн, эсвэл эзний туршилт
+    payReturn = query.has('paid') ? 'paid' : 'test';
+    history.replaceState(null, '', location.pathname + location.hash);
   }
   applyTheme(getTheme());
   initBackdrop(); // цас · бороо · нар · навч
@@ -174,10 +181,12 @@ function openGate() {
   const gate = authGate({
     recovery: S.store.recovery,
     needsHousehold: S.store.needsHousehold,
+    needsPayment: Boolean(payReturn) || !S.store.billing.active,
     me: S.me,
   });
   if (gate === 'recovery') return showLogin('', 'recovery');
   if (gate === 'household') return showHousehold();
+  if (gate === 'payment') return showPayment();
   if (gate === 'app') return enterApp();
   return showLogin();
 }
@@ -219,8 +228,7 @@ function showLogin(error = '', mode = '') {
         S.store.recovery = false;
         history.replaceState(null, '', location.pathname + location.search);
         S.me = await S.store.resume();
-        if (S.store.needsHousehold) showHousehold();
-        else if (S.me) enterApp();
+        if (S.me || S.store.needsHousehold) openGate();
         else showLogin('Нууц үг шинэчлэгдлээ. Шинэ нууц үгээрээ нэвтэрнэ үү.');
       } catch (err) {
         $('#login-error').textContent = err.message;
@@ -395,6 +403,7 @@ function showPhoneFlow(purpose) {
 function mountPhoneStart(purpose) {
   $('#login-body').innerHTML = renderPhoneStart({ purpose });
   $('#phone-back').addEventListener('click', () => showLogin());
+  if (purpose === 'signup') showPrice($('#phone-start .note'));
   $('#phone-start').addEventListener('submit', async (e) => {
     e.preventDefault();
     if (purpose === 'signup' && !signupAllowed($('#consent')?.checked)) {
@@ -626,6 +635,7 @@ function showHousehold() {
   });
   setMode(code ? 'join' : 'new');
 
+  showPrice($('#household-form .note'));
   $('#household-logout').addEventListener('click', async () => {
     await S.store.signOut();
     S.me = null;
@@ -672,6 +682,103 @@ function showHousehold() {
   });
 }
 
+/** Төлбөр асаалттай бол үнийг бүртгүүлэхээс өмнө хэлнэ. */
+async function showPrice(after) {
+  const line = priceLine(await S.store.billingInfo?.());
+  if (line && after?.isConnected) after.insertAdjacentHTML('afterend', `<p class="note" data-yearly>${esc(line)}</p>`);
+}
+
+function showPayment() {
+  authChrome('Жилийн эрх');
+  const returned = payReturn === 'paid';
+  const test = !S.store.billing.enabled; // асаагаагүй үед зөвхөн 100₮-ийн туршилт
+  payReturn = '';
+  $('#login-body').innerHTML = renderPay(S.store.billing, { test });
+  const note = $('#pay-note');
+  const alive = () => note.isConnected;
+  const say = (text) => { if (alive()) note.textContent = text; };
+  const fail = (err) => { say(''); if (alive()) $('#login-error').textContent = err.message; };
+  const before = Date.parse(S.store.billing.paidUntil) || 0;
+  const opened = (active, until) => active && Date.parse(until) > before; // сунгасан, эсвэл анх нээгдсэн
+  const thanks = (until) => `Баярлалаа! Эрх ${untilLabel(until)} хүртэл.`;
+  let busy = false;
+
+  const enter = async (message) => {
+    await S.store.loadBilling();
+    if (!alive()) return;
+    clearPhoneTimers();
+    enterApp();
+    if (message) toast(message, { ms: 6000 });
+  };
+  const check = async (quiet) => {
+    if (busy || !alive()) return;
+    busy = true;
+    $('#login-error').textContent = '';
+    if (!quiet) say('Төлбөрийг шалгаж байна…');
+    try {
+      const res = await S.store.billingCall('check');
+      if (res.test && res.paid) say('Туршилтын төлбөр амжилттай орлоо. Холболт ажиллаж байна.');
+      else if (res.active && (res.paid || opened(res.active, res.paidUntil))) await enter(thanks(res.paidUntil));
+      else if (res.waiting) say('Шилжүүлгийг тань баталгаажуулж байна. Батлагдмагц нээгдэнэ.');
+      else say(quiet ? '' : 'Төлбөр хараахан орж ирээгүй байна. Дөнгөж төлсөн бол хэдэн секундын дараа дахин шалгаарай.');
+    } catch (err) {
+      if (quiet) say(''); else fail(err);
+    } finally {
+      busy = false;
+    }
+  };
+
+  $('#pay-go').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    btn.textContent = 'Нээж байна…';
+    $('#login-error').textContent = '';
+    try {
+      const res = await S.store.billingCall('pay');
+      if (!alive()) return;
+      if (res.url) {
+        const url = safePayUrl(res.url);
+        if (!url) throw new Error('Төлбөрийн хаяг буруу байна');
+        location.assign(url);
+        // Суулгасан апп дээр төлбөр тусдаа цонхонд нээгдэнэ: энд хүлээж байгаад өөрөө нээнэ
+        phoneTimers.push(setInterval(async () => {
+          if (document.hidden || busy || test || !alive()) return;
+          const b = await S.store.loadBilling();
+          if (opened(b.active, b.paidUntil) && !busy) enter(thanks(b.paidUntil));
+        }, 5000));
+      } else if (res.test && res.paid) say('Туршилтын төлбөр амжилттай орлоо. Холболт ажиллаж байна.');
+      else if (res.paid && res.active) await enter(thanks(res.paidUntil));
+      else if (res.waiting) say('Шилжүүлгийг тань баталгаажуулж байна. Батлагдмагц нээгдэнэ.');
+    } catch (err) {
+      fail(err);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Төлөх';
+    }
+  });
+  $('#pay-check').addEventListener('click', () => check(false));
+  $('#pay-skip')?.addEventListener('click', () => { clearPhoneTimers(); enterApp(); });
+  $('#pay-logout').addEventListener('click', async () => {
+    await S.store.signOut();
+    S.me = null;
+    S.ready = false;
+    showLogin();
+  });
+  $('#pay-delete')?.addEventListener('click', (e) => {
+    e.currentTarget.closest('.pay-links').outerHTML = renderDataSettings();
+    $('#login-body .legal-links').remove();
+    $('#delete-account-form').hidden = false;
+    wireDeleteAccount();
+    $('#delete-confirm').focus();
+  });
+  const onShow = () => {
+    if (!alive()) return document.removeEventListener('visibilitychange', onShow);
+    if (!document.hidden) check(true);
+  };
+  document.addEventListener('visibilitychange', onShow);
+  if (returned) check(false);
+}
+
 let started = false;
 async function enterApp() {
   $('#boot')?.remove();
@@ -690,8 +797,10 @@ async function enterApp() {
     wireItems();
     setView(location.hash.slice(1) || 'home', false);
     startTicker();
+  } else {
+    setView('home', false);
   }
-  S.store.subscribe(onRemote);
+  if (!S.store.channel) S.store.subscribe(onRemote); // төлбөрийн дэлгэцээс буцахад давхар бүртгэхгүй
   if (pendingInvite()) {
     setPendingInvite(null);
     toast('Та аль хэдийн өрхтэй тул урилгыг ашиглаагүй.', { kind: 'info', ms: 6000 });
@@ -1142,6 +1251,7 @@ function dropLocal(kind, id) {
 // Зурах
 // ============================================================
 function renderAll() {
+  renderBilling();
   renderHomeState();
   renderMonthNav();
   renderSummary();
@@ -1260,6 +1370,23 @@ function syncAllocTween(targets) {
 }
 
 // Сарын самбар: орлого ба 4 саяын зорилт, 60/20/20 хуваарилалтын график.
+function renderBilling() {
+  const b = S.store.billing;
+  const text = noticeText(b);
+  const note = $('#billing-note');
+  if (note) {
+    note.hidden = !text;
+    note.innerHTML = text ? `${esc(text)} <button type="button" class="linkish" data-renew>Сунгах</button>` : '';
+  }
+  const row = $('#billing-row');
+  if (!row) return;
+  row.hidden = !b.enabled;
+  if (!b.enabled) return;
+  $('#sum-billing').textContent = !b.active ? 'Дууссан' : `${untilLabel(b.paidUntil)} хүртэл`;
+  $('#billing-body').innerHTML = `<p class="note">${esc(priceLine(b))} Автоматаар дахин суутгахгүй.</p>
+    ${canRenew(b) ? '<button type="button" class="btn primary block" data-renew>1 жилээр сунгах</button>' : '<p class="note">Дуусахаас нэг сарын өмнөөс эндээс сунгана.</p>'}`;
+}
+
 function renderHomeState() {
   const empty = noTransactions();
   const box = $('#home-empty');
@@ -2954,6 +3081,7 @@ function wireGlobal() {
     if (e.target.closest('#push-test')) return pushAction(() => S.store.testPush(), '📨 Туршилтын мэдэгдэл илгээлээ');
     const rm = e.target.closest('#avatar-remove');
     if (rm) return armThen(rm, 'Арилгах уу?', () => changeAvatar(null));
+    if (e.target.closest('[data-renew]')) return showPayment();
     if (e.target.closest('#export-data')) return exportMyData();
     const deleteBtn = e.target.closest('#delete-account');
     if (deleteBtn) {
@@ -2980,16 +3108,7 @@ function wireGlobal() {
     if (e.target.closest('#invite-copy')) return copyInvite();
   });
 
-  document.addEventListener('submit', (e) => {
-    if (e.target.id !== 'delete-account-form') return;
-    e.preventDefault();
-    confirmDeleteAccount();
-  });
-  document.addEventListener('input', (e) => {
-    if (e.target.id !== 'delete-confirm') return;
-    const btn = $('#delete-account-go');
-    if (btn) btn.disabled = !canConfirmDelete(e.target.value);
-  });
+  wireDeleteAccount();
 
   document.addEventListener('submit', async (e) => {
     if (e.target?.id !== 'goal-form') return;
@@ -3030,6 +3149,23 @@ function wireGlobal() {
     } catch (err) {
       toast(`⚠️ ${err.message}`, { kind: 'err', ms: 6000 });
     }
+  });
+}
+
+// Төлбөрийн дэлгэц, Бусад хэсэг хоёроос дуудна
+let deleteWired = false;
+function wireDeleteAccount() {
+  if (deleteWired) return;
+  deleteWired = true;
+  document.addEventListener('submit', (e) => {
+    if (e.target.id !== 'delete-account-form') return;
+    e.preventDefault();
+    confirmDeleteAccount();
+  });
+  document.addEventListener('input', (e) => {
+    if (e.target.id !== 'delete-confirm') return;
+    const btn = $('#delete-account-go');
+    if (btn) btn.disabled = !canConfirmDelete(e.target.value);
   });
 }
 

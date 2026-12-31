@@ -392,8 +392,8 @@ verify_jwt = false
 [functions.delete-account]
 verify_jwt = true
 
-# QPay-ийн callback JWT-гүй. invoice/check дээр функц өөрөө JWT шалгана.
-[functions.qpay]
+# Byl.mn webhook JWT-гүй, гарын үсэгтэй ирнэ. pay/check дээр функц өөрөө JWT шалгана.
+[functions.byl]
 verify_jwt = false
 
 [edge_runtime]

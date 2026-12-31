@@ -1,15 +1,14 @@
 -- ============================================================
--- НООРОГ: төлбөрийг Byl.mn руу шилжүүлж байгаа тул хүснэгт өөрчлөгдөнө. Supabase дээр ХАРААХАН БҮҮ АЖИЛЛУУЛ.
--- Жилийн төлбөр: нэг өрх 1 жил 9,999₮ (QPay). Урилгаар нэгдсэн гишүүн нэмж төлөхгүй.
+-- Жилийн төлбөр: нэг өрх 1 жил 9,999₮ (Byl.mn). Урилгаар нэгдсэн гишүүн нэмж төлөхгүй.
 --
 -- Энэ миграци дангаараа юу ч ХААХГҮЙ: төлбөр унтраалттай (enabled = false) үүснэ.
--- QPay түлхүүр, функц бэлэн болсны дараа эзэн SQL Editor дээр нэг удаа:
+-- Byl Live горимд шилжиж, BYL_LIVE = true болсны дараа эзэн SQL Editor дээр нэг удаа:
 --     select public.billing_start();      -- төлбөр авч эхэлнэ
 --     select public.billing_stop();       -- буцааж унтраана (хэн ч түгжигдэхгүй)
 -- billing_start хийх үед байсан өрх бүр 30 хоногийн хугацаатай үлдэнэ
 -- (Үйлчилгээний нөхцөлд «30 хоногийн өмнө мэдэгдэнэ» гэсэн амлалт).
 --
--- Хугацаа дууссан өрх: унших, татах, устгах боломжтой. Шинээр бичих, засах боломжгүй.
+-- Хугацаа дууссан өрх: бүртгэлээ харах, татаж авах, дансаа устгах боломжтой. Шинээр бичих, засах боломжгүй.
 -- Дахин ажиллуулж болно. Одоо байгаа мөр, дүн өөрчлөгдөхгүй.
 -- ============================================================
 
@@ -45,14 +44,15 @@ create table if not exists public.payments (
   user_id      uuid references auth.users(id) on delete set null,
   amount       integer not null check (amount > 0),
   status       text not null default 'pending' check (status in ('pending', 'paid')),
-  invoice_id   text not null unique,
-  invoice      jsonb not null default '{}'::jsonb,
+  live         boolean not null,
+  checkout_id  bigint not null unique,
+  url          text not null,
   paid_amount  numeric,
   created_at   timestamptz not null default now(),
   checked_at   timestamptz,
   paid_at      timestamptz
 );
-comment on table public.payments is 'QPay нэхэмжлэл. Зөвхөн service_role (qpay функц) харж, бичнэ.';
+comment on table public.payments is 'Byl checkout бүр. live = false бол 100₮-ийн туршилт, эрх нээхгүй. Зөвхөн service_role (byl функц).';
 create index if not exists payments_household_idx on public.payments (household_id, created_at desc);
 create index if not exists payments_user_idx on public.payments (user_id);
 alter table public.payments enable row level security;
@@ -138,8 +138,8 @@ $$;
 revoke all on function public.billing_status() from public, anon;
 grant execute on function public.billing_status() to authenticated;
 
--- ---------- Төлбөр баталгаажуулах (зөвхөн qpay функц) ----------
--- Нэг нэхэмжлэл хэдэн ч удаа баталгаажсан ганц жил л нэмнэ.
+-- ---------- Төлбөр баталгаажуулах (зөвхөн byl функц) ----------
+-- Нэг нэхэмжлэл хэдэн ч удаа баталгаажсан ганц жил л нэмнэ. Туршилтын төлбөр жил нэмэхгүй.
 create or replace function public.billing_confirm(p_payment_id uuid, p_amount numeric)
 returns jsonb
 language plpgsql
@@ -148,28 +148,25 @@ set search_path = ''
 as $$
 declare
   pay public.payments;
-  until timestamptz;
+  valid_until timestamptz;
 begin
   select * into pay from public.payments where id = p_payment_id for update;
   if not found then
     raise exception 'payment not found';
   end if;
   if pay.status <> 'paid' then
-    if p_amount is null or p_amount < pay.amount then
-      raise exception 'paid amount is less than the invoice';
-    end if;
     update public.payments
       set status = 'paid', paid_at = now(), paid_amount = p_amount
       where id = pay.id;
-    if pay.household_id is not null then
+    if pay.live and pay.household_id is not null then
       insert into public.household_subscriptions as b (household_id, paid_until)
       values (pay.household_id, now() + interval '1 year')
       on conflict (household_id) do update
         set paid_until = greatest(b.paid_until, now()) + interval '1 year', updated_at = now();
     end if;
   end if;
-  select b.paid_until into until from public.household_subscriptions b where b.household_id = pay.household_id;
-  return jsonb_build_object('paid', true, 'paid_until', until);
+  select b.paid_until into valid_until from public.household_subscriptions b where b.household_id = pay.household_id;
+  return jsonb_build_object('paid', true, 'paid_until', valid_until);
 end;
 $$;
 revoke all on function public.billing_confirm(uuid, numeric) from public, anon, authenticated;

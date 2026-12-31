@@ -19,6 +19,7 @@ import { normalizeMnPhone, phoneAuthError } from './phone-auth.js';
 import {
   householdNameError, personNameError, inviteCodeError, normalizeInviteCode, rpcMessage,
 } from './household.js';
+import { BILLING_OFF, normalizeBilling } from './billing.js';
 import { consentRecord } from './consent.js';
 import { buildHouseholdExport } from './export.js';
 
@@ -64,6 +65,7 @@ export class SupabaseStore {
   household = null;
   householdId = null;
   needsHousehold = false;
+  billing = BILLING_OFF;
   pendingConfirmation = false;
 
   constructor(url, key) {
@@ -315,7 +317,39 @@ export class SupabaseStore {
       return null;
     }
     this.needsHousehold = false;
+    await this.loadBilling();
     return this.me;
+  }
+
+  /** Өрхийн жилийн эрх. Сервер дээр байхгүй, эсвэл унтраалттай бол хэнийг ч зогсоохгүй. */
+  async loadBilling() {
+    try {
+      const { data, error } = await this.sb.rpc('billing_status');
+      if (error) throw error;
+      this.billing = normalizeBilling(data);
+    } catch (err) {
+      if (err?.code !== 'PGRST202') console.warn('billing', err); // PGRST202: миграци ороогүй
+    }
+    return this.billing;
+  }
+
+  /** Нэвтрэхээс өмнө үнийг харуулна. */
+  async billingInfo() {
+    try {
+      const { data, error } = await this.sb.rpc('billing_info');
+      return error ? BILLING_OFF : normalizeBilling(data);
+    } catch { return BILLING_OFF; }
+  }
+
+  /** action: 'pay' → { url }, 'check' → { active, paid, waiting } */
+  async billingCall(action) {
+    const { data, error } = await this.sb.functions.invoke('byl', { body: { action } });
+    if (error || data?.error) {
+      let message = data?.error;
+      if (!message) { try { message = (await error?.context?.json?.())?.error; } catch { /* хоосон хариу */ } }
+      throw new Error(message || 'Төлбөрийн үйлчилгээтэй холбогдож чадсангүй. Дахин оролдоно уу.');
+    }
+    return data;
   }
 
   #requireHousehold() {
@@ -766,6 +800,7 @@ const ME_KEY = 'bidnii-sanhuu-demo-me';
 export class LocalStore {
   mode = 'demo';
   needsHousehold = false;
+  billing = BILLING_OFF;
   householdId = 'local-household';
   household = { id: 'local-household', name: 'Туршилтын өрх', monthly_target: 4_000_000, alloc_rules: [] };
   base = [

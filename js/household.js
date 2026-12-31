@@ -4,9 +4,10 @@ const PERSON_MAX = 40;
 const HOUSEHOLD_MAX = 80;
 export const INVITE_CODE_LENGTH = 8;
 
-export function authGate({ recovery = false, needsHousehold = false, me = null } = {}) {
+export function authGate({ recovery = false, needsHousehold = false, needsPayment = false, me = null } = {}) {
   if (recovery) return 'recovery';
   if (needsHousehold) return 'household';
+  if (me && needsPayment) return 'payment';
   if (me) return 'app';
   return 'login';
 }

@@ -99,6 +99,7 @@
     <main>
       <!-- Нүүр -->
       <section class="view" data-view="home">
+        <p class="billing-note" id="billing-note" hidden></p>
         <!-- Шууд нэмэх: + дарахгүй. Цонх нээгдэхэд энэ маягт тэнд очно. Дүн бичихэд бусад талбар гарна. -->
         <section class="quick-card" id="quick-home" aria-label="Гүйлгээ нэмэх">
           <form id="tx-form" novalidate>
@@ -223,6 +224,10 @@
         <details class="set">
           <summary><span class="set-i"><i data-i="bell"></i></span><span><b>Мэдэгдэл</b><small id="sum-notif">Гэр бүлийнхэн гүйлгээ нэмэхэд</small></span><i data-i="down" class="chev"></i></summary>
           <section class="set-body" id="notif-card"></section>
+        </details>
+        <details class="set" id="billing-row" hidden>
+          <summary><span class="set-i"><i data-i="check"></i></span><span><b>Жилийн эрх</b><small id="sum-billing"></small></span><i data-i="down" class="chev"></i></summary>
+          <section class="set-body" id="billing-body"></section>
         </details>
         <details class="set">
           <summary><span class="set-i"><i data-i="shield"></i></span><span><b>Мэдээлэл ба данс</b><small>Татах, бодлого, устгах</small></span><i data-i="down" class="chev"></i></summary>

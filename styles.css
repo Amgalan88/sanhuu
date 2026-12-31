@@ -920,3 +920,13 @@ body.entry .preview:not(.bad, .warn, .tell) { display: none; }
 .item-error { margin: 0; font-size: 14.5px; font-weight: 600; color: var(--bad); } .item-error:empty { display: none; }
 @media (max-width: 370px) { .cat { font-size: 12px; } }
 .acc-actions { margin-top: 10px; } .acc-actions .btn { flex: 1 1 0; white-space: nowrap; padding-inline: 10px; }
+
+/* ---------- Жилийн эрх ---------- */
+.pay { display: grid; gap: 12px; }
+.pay-price { display: flex; align-items: baseline; justify-content: center; gap: 10px; margin: 4px 0 0; color: var(--muted); }
+.pay-price b { font-size: 34px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
+.pay-lead { margin: 0; font-size: 15px; line-height: 1.5; color: var(--muted); }
+.pay .btn { min-height: 54px; } .pay .auth-wait { min-height: 1.45em; margin: 0; }
+.pay-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 22px; } .pay-links .linkish { font-weight: 600; }
+#billing-body .note { margin: 0; } #billing-body .btn { margin-top: 14px; }
+.billing-note { margin: 0; font-size: 15px; line-height: 1.5; color: var(--muted); } .billing-note .linkish { display: inline-flex; margin-left: 6px; }
