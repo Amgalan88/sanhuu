@@ -3,7 +3,7 @@
 
 const DAY = 86_400_000;
 export const SOON_DAYS = 31; // нөхцөлд 30 хоногийн өмнө мэдэгдэнэ гэж амласан
-const num = (n) => String(Math.round(Number(n) || 0)).replace(/\B(?=(\d{3})+$)/g, ',');
+export const num = (n) => String(Math.round(Number(n) || 0)).replace(/\B(?=(\d{3})+$)/g, ',');
 
 export const BILLING_OFF = Object.freeze({ enabled: false, price: 9999, active: true, paidUntil: null });
 

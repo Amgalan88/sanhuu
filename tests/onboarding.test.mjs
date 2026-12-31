@@ -41,8 +41,10 @@ test('an invited person opens the link, signs up, and joins without typing the c
 }));
 
 test('new user finishes phone, verify, and household name, then sees the empty Home form', () => withPage('', async (page) => {
-    await page.waitForSelector('#show-signup');
-    await page.click('#show-signup');
+    // Анх орсон хүн эхлээд танилцуулга харна, нэг товчоор бүртгэл рүү орно
+    await page.waitForSelector('#welcome [data-w="signup"]');
+    assert.equal(await page.$eval('#login', (el) => el.hidden), true);
+    await page.click('#welcome [data-w="signup"]');
     await page.waitForSelector('#phone-start');
     assert.match(await page.$eval('.steps [aria-current="step"]', (el) => el.textContent), /Утас/);
     await page.type('#phone', '99112233');

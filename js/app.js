@@ -37,6 +37,7 @@ import { CONSENT_REQUIRED, consentCheckboxHtml, signupAllowed } from './consent.
 import { downloadFiles, exportFiles } from './export.js';
 import { canConfirmDelete, renderDataSettings } from './account.js';
 import { fabHidden } from './fab.js';
+import { isKnownDevice, rememberDevice, renderWelcome, welcomeAllowed, welcomePrice } from './welcome.js';
 import { icon, paintIcons } from './icons.js';
 import {
   clearChallenge, detectSmsDevice, formatCountdown, loadChallenge, normalizeMnPhone, passwordError,
@@ -188,10 +189,37 @@ function openGate() {
   if (gate === 'household') return showHousehold();
   if (gate === 'payment') return showPayment();
   if (gate === 'app') return enterApp();
+  if (welcomeAllowed({ mode: S.store.mode, known: isKnownDevice(), invited: Boolean(pendingInvite()), returning: Boolean(payReturn) })) return showWelcome();
   return showLogin();
 }
 
+async function showWelcome() {
+  $('#boot')?.remove();
+  const root = $('#welcome');
+  root.innerHTML = renderWelcome();
+  root.hidden = false;
+  root.addEventListener('click', (e) => {
+    const to = e.target.closest('[data-w]')?.dataset.w;
+    if (!to) return;
+    rememberDevice(); // SMS илгээгээд буцаж ирэхэд танилцуулга дахин саад болохгүй
+    showLogin();
+    if (to === 'signup') showPhoneFlow('signup');
+    window.scrollTo(0, 0);
+  });
+  const price = welcomePrice(await S.store.billingInfo?.());
+  if (!price) return;
+  root.querySelectorAll('[data-w-price]').forEach((el) => { el.innerHTML = price; });
+  root.querySelector('[data-w-fine]')?.removeAttribute('hidden');
+}
+
+function closeWelcome() {
+  const root = $('#welcome');
+  root.hidden = true;
+  root.replaceChildren();
+}
+
 function showLogin(error = '', mode = '') {
+  closeWelcome();
   clearPhoneTimers();
   pauseMusic();
   delete document.body.dataset.view;
@@ -255,6 +283,7 @@ function showLogin(error = '', mode = '') {
 }
 
 function authChrome(sub) {
+  closeWelcome();
   pauseMusic();
   clearPhoneTimers();
   delete document.body.dataset.view;
@@ -788,6 +817,8 @@ function showPayment() {
 
 let started = false;
 async function enterApp() {
+  closeWelcome();
+  rememberDevice();
   $('#boot')?.remove();
   $('#login').hidden = true;
   $('#app').hidden = false;
