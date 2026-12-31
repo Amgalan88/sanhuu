@@ -25,6 +25,7 @@ done
 # README-д дахин ажиллуулж болно гэсэн миграциуд
 run supabase/migrations/20261231120000_household_alloc_rules.sql
 run supabase/migrations/20261231140000_custom_items.sql
+run supabase/migrations/20261231160000_billing.sql
 run tests/sql/60_isolation.sql
 
 echo "household isolation: ok"
