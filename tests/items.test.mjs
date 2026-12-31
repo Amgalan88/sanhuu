@@ -158,7 +158,7 @@ test('дэлгэц: зарлагын төрөл, данс нэмээд шууд 
 
     // Данс нэмэхэд хувь асууна
     await tap('.tabbar [data-go="more"]');
-    await tap('#my-accounts [data-new-item="account"]');
+    await tap('#rules [data-new-item="account"]');
     await page.type('#item-name', 'Машин');
     await tap('#item-icons [data-item-icon="🚗"]');
     await tap('#item-save');
@@ -171,6 +171,18 @@ test('дэлгэц: зарлагын төрөл, данс нэмээд шууд 
     await tap('#type-save');
     await page.waitForFunction(() => !document.querySelector('#type-sheet').open);
     assert.match(await text('#sum-rules'), /50 \/ 20 \/ 20 \/ 10/);
+    // Хувийн цонхноос данс нэмэхэд бичиж байсан хувь алдагдахгүй
+    await tap('#rules [data-edit-rule]');
+    await tap('[data-pct-step="household:-5"]');
+    await tap('#rule-add');
+    await page.type('#item-name', 'Аялал');
+    await tap('#item-save');
+    await page.waitForFunction(() => !document.querySelector('#item-sheet').open);
+    assert.equal(await page.$eval('#type-sheet', (el) => el.open), true);
+    assert.equal(await page.$eval('[data-pct="household"]', (el) => el.value), '45');
+    assert.match(await text('#rule-lead'), /Аялал.*нэмэгдлээ/);
+    await tap('#type-sheet [data-close]');
+    assert.match(await text('#rules'), /Аялал ?0%/);
     // Хуваарилалтад орсон дансыг хасуулахгүй
     await tap(`[data-edit-item="account:${key}"]`);
     await tap('#item-remove');

@@ -2081,21 +2081,9 @@ function removedList(kind, list) {
 }
 
 function renderItems() {
-  const r = rowOf(currentMonth());
-  const accounts = activeOf(ACCOUNTS);
   const cats = activeOf(EXPENSE_CATEGORIES);
   const theme = getTheme();
-  $('#sum-items').textContent = `${accounts.length} данс · ${cats.length} зарлага · ${activeOf(INCOME_SOURCES).length} орлого`;
-  $('#my-accounts').innerHTML = `
-    <h3>Данс</h3>
-    <ul class="list">${accounts.map((a) => `
-      <li class="tx">
-        <span class="tx-emoji" aria-hidden="true">${a.emoji}</span>
-        <div class="tx-main"><div class="tx-title">${esc(a.name)}</div><div class="tx-sub num">${fmt(r.balances[a.key])}</div></div>
-        ${a.custom ? `<button type="button" class="btn small" data-edit-item="account:${a.key}">Засах</button>` : ''}
-      </li>`).join('')}</ul>
-    <button type="button" class="btn block" data-new-item="account">Данс нэмэх</button>
-    ${removedList('account', ACCOUNTS)}`;
+  $('#sum-items').textContent = `${cats.length} зарлага · ${activeOf(INCOME_SOURCES).length} орлого`;
   $('#my-cats').innerHTML = `
     <h3>Зарлагын төрөл</h3>
     ${cats.some((c) => c.custom) ? '<p class="note">Өөрийн нэмсэн төрөл дээрээ дарж засна.</p>' : ''}
@@ -2162,6 +2150,11 @@ async function saveItemSheet() {
     await storeItem(e.kind, { key: e.key, name, emoji: e.emoji, archived: false }, e.isNew);
     $('#item-sheet').close();
     if (e.pick) { S.q.cat = e.key; updateQuick(); return; } // маягт дээр сонгогдсон нь харагдана
+    if (e.kind === 'account' && $('#type-sheet').open) {
+      Object.assign(S.typeEdit, { fresh: e.key, pct: { ...S.typeEdit.pct, [e.key]: 0 } });
+      renderTypeSheet();
+      return;
+    }
     if (e.kind === 'account' && e.isNew && canManageHousehold() && !S.store.allocRulesMissing) { openRuleSheet(e.key); return; }
     toast(`${e.emoji} ${name} ${e.isNew ? 'нэмлээ' : 'хадгаллаа'}`);
   } catch (err) {
@@ -2295,6 +2288,7 @@ function renderTypeSheet() {
   $('#type-sheet-title').textContent = e.rule ? 'Хуваарилалтын хувь' : ITEM_TEXT.source[e.isNew ? 'add' : 'edit'];
   $('#rule-lead').textContent = e.fresh ? `“${ACC[e.fresh].name}” нэмэгдлээ. Орлогоос хэдэн хувь орох вэ? Нийт 100 байхаар нөгөөгөөс нь хасна. Дараа ч тохируулж болно.`
     : 'Сарын орлого зорилт хүртэл ийм хувиар хуваагдана.';
+  $('#rule-add').hidden = !e.rule || !!e.fresh;
   $('#type-remove').hidden = e.rule || e.isNew || !isCustomKey(e.key);
   $('#type-error').textContent = '';
   ['#type-name', '#type-emojis', '#type-mode'].forEach((q) => { $(q).hidden = !!e.rule; });
@@ -2348,6 +2342,7 @@ function wireIncomeTypes() {
     if (em) { e.emoji = em.dataset.typeEmoji; renderTypeSheet(); return; }
     const md = ev.target.closest('[data-type-mode]');
     if (md) { e.custom = md.dataset.typeMode === 'custom'; renderTypeSheet(); return; }
+    if (ev.target.closest('#rule-add')) { openNewItem('account'); return; } // дээр нь нээгдэнэ: бичсэн хувь алдагдахгүй
     if (ev.target.closest('#type-remove')) {
       archiveItem('source', e.key, true).then((bad) => { if (bad) $('#type-error').textContent = bad; else sheet.close(); });
       return;
@@ -2440,9 +2435,18 @@ function renderMore() {
       ${manage ? '<button type="submit" class="btn">Хадгалах</button>' : '<p class="note">Өрхийн эзэн эсвэл админ өөрчилнө.</p>'}
     </form>
     <h3>${esc(goalShort())} хүртэлх орлогыг ингэж хуваана</h3>
-    <ul class="rule-list">${ruleAccounts(rule).map((a) => `<li style="--c:var(--acc-${a.key})"><span>${esc(a.name)}</span><b>${rule[a.key]}%</b><span class="num muted">${fmt((goal * rule[a.key]) / 100)}</span></li>`).join('')}</ul>
+    <ul class="list acc-list">${activeOf(ACCOUNTS).map((a) => `
+      <li class="tx">
+        <span class="tx-emoji" aria-hidden="true">${a.emoji}</span>
+        <div class="tx-main"><div class="tx-title">${esc(a.name)}</div><div class="tx-sub num">${rule[a.key]}% · ${fmt((goal * rule[a.key]) / 100)}</div></div>
+        ${a.custom ? `<button type="button" class="btn small" data-edit-item="account:${a.key}">Засах</button>` : ''}
+      </li>`).join('')}</ul>
     ${soon ? `<p class="note">${monthLabel(soon.from, false)}аас: ${ruleAccounts(soon).map((a) => `${esc(a.short)} ${soon[a.key]}%`).join(' · ')}</p>` : ''}
-    ${manage ? '<button type="button" class="btn block" data-edit-rule>Хувь өөрчлөх</button>' : ''}
+    <div class="btn-row acc-actions">
+      <button type="button" class="btn" data-new-item="account">${icon('plus')} Данс нэмэх</button>
+      ${manage ? '<button type="button" class="btn" data-edit-rule>Хувь өөрчлөх</button>' : ''}
+    </div>
+    ${removedList('account', ACCOUNTS)}
     <details>
       <summary>Яаж тооцдог вэ</summary>
       <p class="note"><b>Зорилтоос илүү орлого:</b> ${esc(excessText(cur))}</p>
