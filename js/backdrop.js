@@ -1,4 +1,4 @@
-// Арын хөдөлгөөнт дэвсгэр: ❄️ цас · 🌧️ бороо · ☀️ нартай · 🍂 намрын навч.
+// Улирлын хөдөлгөөн: ❄️ цас · 🌧️ бороо · ☀️ нартай · 🍂 намрын навч. Тэнгэр, уулын өнгө нь styles.css-д (data-backdrop).
 // "Улирлаар" бол сараар нь сонгоно. Canvas нь бүх агуулгын ард (z-index −1), товшилт дамжуулна.
 // Апп нуугдахад зогсоно; prefers-reduced-motion үед хөдөлгөөнгүй нэг зураг.
 
@@ -40,7 +40,7 @@ export function setMotionEnabled(on) {
 const darkMq = matchMedia('(prefers-color-scheme: dark)');
 const themeOf = () => document.documentElement.dataset.theme || (darkMq.matches ? 'dark' : 'light');
 
-let cv, g, W = 0, H = 0, dpr = 1, raf = 0, last = 0, scene = 'none', parts = [], t0 = 0;
+let cv, g, skyEl, W = 0, H = 0, dpr = 1, raf = 0, last = 0, scene = 'none', parts = [], t0 = 0;
 const rnd = (a, b) => a + Math.random() * (b - a);
 
 // Сэдэв бүрт өнгө
@@ -51,17 +51,8 @@ function palette() {
   return {
     snow: dark ? 'rgba(235,242,255,A)' : comfort ? 'rgba(150,125,95,A)' : 'rgba(110,140,190,A)',
     rain: dark ? 'rgba(160,190,255,A)' : comfort ? 'rgba(120,100,75,A)' : 'rgba(70,100,160,A)',
-    glow: dark ? 'rgba(255,170,70,A)' : 'rgba(255,190,60,A)',
     mote: dark ? 'rgba(255,220,150,A)' : 'rgba(230,160,40,A)',
     leaves: comfort ? ['#b5652a', '#c98a2e', '#8e4b23', '#d4a23c'] : ['#e8762b', '#d9482b', '#f2b134', '#b5562a', '#e89b2f'],
-    strength: dark ? 1 : 0.85,
-    // Тэнгэрийн өнгө (дээрээс доош): улирлын уур амьсгал
-    sky: {
-      snow: dark ? ['#0d2147', '#060d22'] : comfort ? ['#e8e2d6', '#eee4cf'] : ['#d6e3f5', '#f2f6fc'],
-      rain: dark ? ['#1a2540', '#070d1f'] : comfort ? ['#d9cfbd', '#eee4cf'] : ['#c9d3e2', '#eef2f8'],
-      sun: dark ? ['#2a1d0c', '#060d22'] : comfort ? ['#f6deae', '#eee4cf'] : ['#ffe8b8', '#f4f7fd'],
-      leaves: dark ? ['#2a160c', '#060d22'] : comfort ? ['#efcfa4', '#eee4cf'] : ['#fde1c4', '#f6f2ec'],
-    },
   };
 }
 const rgba = (tpl, a) => tpl.replace('A', a.toFixed(3));
@@ -105,40 +96,10 @@ function leafPath(sz) {
 function draw(dt, time) {
   g.clearRect(0, 0, W, H);
   const P = palette();
-  const sky = P.sky[scene];
-  if (sky) {
-    const lg = g.createLinearGradient(0, 0, 0, H);
-    lg.addColorStop(0, sky[0]);
-    lg.addColorStop(1, sky[1]);
-    g.fillStyle = lg;
-    g.fillRect(0, 0, W, H);
-  }
+  // Толгойн тэнгэрт цагаан, доорх цайвар хуудсанд бүдэг: бичвэр уншихад саадгүй
+  const skyEnd = skyEl && skyEl.offsetParent !== null ? skyEl.getBoundingClientRect().bottom - 34 : 0;
+  const tint = (tpl, p) => (p.y < skyEnd ? `rgba(255,255,255,${(p.a * 0.6).toFixed(3)})` : rgba(tpl, p.a * 0.28));
   const wind = Math.sin(time / 7000) * 0.6 + Math.sin(time / 2300) * 0.25; // аажуу салхи
-
-  if (scene === 'sun') {
-    // Баруун дээд булангаас дулаан туяа
-    const cx = W * 0.88, cy = -H * 0.04, pulse = 1 + Math.sin(time / 4000) * 0.05;
-    const rad = Math.max(W, H) * 0.75 * pulse;
-    const gr = g.createRadialGradient(cx, cy, 0, cx, cy, rad);
-    gr.addColorStop(0, rgba(P.glow, 0.42 * P.strength));
-    gr.addColorStop(0.35, rgba(P.glow, 0.14 * P.strength));
-    gr.addColorStop(1, rgba(P.glow, 0));
-    g.fillStyle = gr;
-    g.fillRect(0, 0, W, H);
-    g.save();
-    g.translate(cx, cy);
-    g.rotate(time / 60000);
-    for (let i = 0; i < 9; i++) {
-      g.rotate((Math.PI * 2) / 9);
-      g.fillStyle = rgba(P.glow, 0.06 * P.strength);
-      g.beginPath();
-      g.moveTo(0, 0);
-      g.lineTo(rad * 1.2, -rad * 0.07);
-      g.lineTo(rad * 1.2, rad * 0.07);
-      g.fill();
-    }
-    g.restore();
-  }
 
   for (let i = 0; i < parts.length; i++) {
     const p = parts[i];
@@ -146,7 +107,7 @@ function draw(dt, time) {
       p.ph += dt * p.sway;
       p.y += p.vy * dt;
       p.x += (Math.sin(p.ph) * 12 + wind * 20) * dt;
-      g.fillStyle = rgba(P.snow, p.a);
+      g.fillStyle = tint(P.snow, p);
       g.beginPath();
       g.arc(p.x, p.y, p.r, 0, 6.283);
       g.fill();
@@ -154,7 +115,7 @@ function draw(dt, time) {
       const vx = -60 + wind * 50;
       p.y += p.vy * dt;
       p.x += vx * dt;
-      g.strokeStyle = rgba(P.rain, p.a);
+      g.strokeStyle = tint(P.rain, p);
       g.lineWidth = 1.1;
       g.beginPath();
       g.moveTo(p.x, p.y);
@@ -171,7 +132,7 @@ function draw(dt, time) {
       g.rotate(p.rot);
       const sx = Math.cos(p.flip); // эргэлдэх: хажуугаасаа нимгэн харагдана
       g.scale(Math.abs(sx) < 0.15 ? 0.15 * Math.sign(sx || 1) : sx, 1);
-      g.globalAlpha = p.a;
+      g.globalAlpha = p.y < skyEnd ? p.a : p.a * 0.45;
       g.fillStyle = P.leaves[p.c % P.leaves.length];
       leafPath(p.size);
       g.fill();
@@ -197,17 +158,6 @@ function draw(dt, time) {
   g.globalAlpha = 1;
 }
 
-function paintStill() {
-  g.clearRect(0, 0, W, H);
-  const sky = palette().sky[scene];
-  if (!sky) return;
-  const lg = g.createLinearGradient(0, 0, 0, H);
-  lg.addColorStop(0, sky[0]);
-  lg.addColorStop(1, sky[1]);
-  g.fillStyle = lg;
-  g.fillRect(0, 0, W, H);
-}
-
 function frame(now) {
   raf = requestAnimationFrame(frame);
   if (now - last < 33) return; // ~30 fps — батарей хэмнэнэ
@@ -220,8 +170,8 @@ function stopLoop() { cancelAnimationFrame(raf); raf = 0; }
 function startLoop() {
   stopLoop();
   if (scene === 'none') { g.clearRect(0, 0, W, H); return; }
-  // prefers-reduced-motion эсвэл унтраалга: бөөмсгүй, зөвхөн тэнгэр — навч товч, текст дээр зогсохгүй
-  if (!motionEnabled()) { parts = []; paintStill(); return; }
+  // prefers-reduced-motion эсвэл унтраалга: бөөмсгүй. Улирлын тэнгэр, уул нь CSS-ээр хэвээр харагдана.
+  if (!motionEnabled()) { parts = []; g.clearRect(0, 0, W, H); return; }
   last = performance.now();
   raf = requestAnimationFrame(frame);
 }
@@ -250,6 +200,7 @@ export function initBackdrop() {
   cv.setAttribute('aria-hidden', 'true');
   document.body.prepend(cv);
   g = cv.getContext('2d');
+  skyEl = document.querySelector('#sky');
   scene = activeScene();
   document.documentElement.dataset.backdrop = scene;
   let rt = 0;

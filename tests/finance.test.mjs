@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { allocate, allocDelta, incomeSplits, buildLedger, fmt, fmtShort, fmtSigned, parseAmount, monthRange, spendLevel } from '../js/finance.js';
+import { allocate, allocDelta, incomeSplits, buildLedger, fmt, fmtShort, fmtSigned, parseAmount, monthRange, spendLevel, dailyAllowance,
+} from '../js/finance.js';
 import * as fx from './fixture.mjs';
 import { describe as describeRow } from '../js/finance.js';
 
@@ -377,4 +378,12 @@ test('орлогыг нэг дансанд шууд: хуваарилахгүй,
   const sp = incomeSplits(incomes);
   assert.deepEqual(sp.g, { household: 0, goal: 300_000, risk: 0 });
   assert.equal(describeRow('income', incomes[1]), '🎁 +300,000₮ орлого · 🎯 Зорилтот дансанд шууд · Урамшуулал');
+});
+
+test('өдрийн зарцуулах дүн: өнөөдрийг оруулаад сар дуустал, доош тоймлоно', () => {
+  assert.equal(dailyAllowance(1_675_800, '2026-12-22'), 167_000); // 10 өдөр
+  assert.equal(dailyAllowance(50_000, '2026-12-31'), 50_000);     // сүүлийн өдөр
+  assert.equal(dailyAllowance(29_000, '2028-02-10'), 1_400);      // өндөр жил: 20 өдөр
+  assert.equal(dailyAllowance(0, '2026-12-22'), 0);
+  assert.equal(dailyAllowance(-5_000, '2026-12-22'), 0);
 });

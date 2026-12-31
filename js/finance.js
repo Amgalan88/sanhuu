@@ -19,7 +19,7 @@ export const accountKey = (k) => MERGED_INTO[k] || k;
 
 export const EXPENSE_CATEGORIES = [
   { key: 'food',      emoji: '🛒', name: 'Хүнс' },
-  { key: 'housing',   emoji: '💡', name: 'Орон сууц/төлбөр' },
+  { key: 'housing',   emoji: '💡', name: 'Орон сууц/төлбөр', short: 'Орон сууц' },
   { key: 'transport', emoji: '🚗', name: 'Тээвэр' },
   { key: 'health',    emoji: '💊', name: 'Эрүүл мэнд' },
   { key: 'kids',      emoji: '🧸', name: 'Хүүхэд' },
@@ -151,6 +151,15 @@ export function todayISO(d = new Date()) {
 export function monthLabel(key, withYear = true) {
   const [y, m] = key.split('-').map(Number);
   return withYear ? `${y} оны ${m}-р сар` : `${m}-р сар`;
+}
+
+/** Сар дуустал өдөрт дунджаар хэдийг зарцуулж болох (өнөөдрийг оруулаад). Доош тоймлоно. */
+export function dailyAllowance(left, today) {
+  if (!(left > 0)) return 0;
+  const [y, m, d] = today.split('-').map(Number);
+  const perDay = left / (new Date(y, m, 0).getDate() - d + 1);
+  const step = perDay >= 10_000 ? 1_000 : 100;
+  return Math.floor(perDay / step) * step;
 }
 
 // ---------- Дэвтэр (ledger) ----------

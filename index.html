@@ -59,29 +59,46 @@
 
   <!-- ============ Апп ============ -->
   <div id="app" hidden>
-    <header class="topbar">
-      <a class="brand" id="brand" href="./" aria-label="Нүүр хуудас"><img class="brand-coin" src="icons/coin.svg" alt=""> <span class="logo">Бидний <span>санхүү</span></span></a>
-      <div class="top-right">
-        <!-- Хөгжмийн товч: дуу гаргах / дараагийн дуу. Видео нь доорх 16:9 цонхонд. -->
-        <div class="yt-mini" id="yt-mini">
-          <button id="music-btn" class="yt-tap" type="button" aria-label="Хөгжим"><span class="yt-badge" aria-hidden="true"></span></button>
+    <!-- Толгой: улирлын тэнгэр, уул. Нүүрэнд үлдэгдэл, бусад хуудсанд гарчиг. -->
+    <div class="sky" id="sky">
+      <div class="scene" aria-hidden="true">
+        <i class="orb"></i>
+        <svg class="hills" viewBox="0 0 390 200" preserveAspectRatio="none">
+          <path class="hill-back" d="M0 86C34 64 66 34 100 38C138 42 156 22 194 8C236-7 262 38 300 34C338 30 362 46 390 32V200H0Z"/>
+          <path class="hill-mid" d="M0 112C58 80 108 100 160 88C222 74 262 102 312 88C346 79 370 86 390 96V200H0Z"/>
+          <path class="hill-ground" d="M0 172C62 148 126 164 194 170C264 176 324 152 390 164V201H0Z"/>
+        </svg>
+      </div>
+      <header class="topbar">
+        <a class="brand" id="brand" href="./" aria-label="Бидний санхүү, нүүр хуудас"><img class="brand-coin" src="icons/coin.svg" alt=""></a>
+        <h1 class="top-title" id="top-title"></h1>
+        <div class="month-nav">
+          <button type="button" id="month-prev" class="icon-btn" aria-label="Өмнөх сар"><i data-i="left"></i></button>
+          <label class="month-pick"><span id="month-name"></span><i data-i="down"></i><select id="month-select" aria-label="Сар сонгох"></select></label>
+          <button type="button" id="month-next" class="icon-btn" aria-label="Дараах сар"><i data-i="right"></i></button>
         </div>
-        <button id="who" class="who" type="button" aria-label="Хэрэглэгч"></button>
+        <button type="button" id="fab" class="fab" aria-label="Гүйлгээ нэмэх"><i data-i="plus"></i></button>
+        <button type="button" class="ach-add" data-ach-add aria-label="Амжилт нэмэх"><i data-i="plus"></i><span>Нэмэх</span></button>
+        <div class="top-right">
+          <!-- Хөгжмийн товч: дуу гаргах / дараагийн дуу. Видео нь Бусад → Хөгжим дотор. -->
+          <div class="yt-mini" id="yt-mini">
+            <button id="music-btn" class="yt-tap" type="button" aria-label="Хөгжим"><span class="yt-badge" aria-hidden="true"></span></button>
+          </div>
+          <button id="who" class="who" type="button" aria-label="Хэрэглэгч"></button>
+        </div>
+      </header>
+      <!-- Маягт бөглөж байх үеийн намхан толгой: хадгалсны дараа хэд болохыг хэлнэ -->
+      <div class="entry-top" id="entry-top">
+        <p aria-live="polite"><small id="entry-label"></small><b class="num" id="entry-value"></b></p>
+        <button type="button" class="icon-btn" id="entry-close" aria-label="Болих"><i data-i="x"></i></button>
       </div>
-      <div class="month-nav">
-        <button type="button" id="month-prev" class="icon-btn" aria-label="Өмнөх сар"><i data-i="left"></i></button>
-        <select id="month-select" aria-label="Сар сонгох"></select>
-        <button type="button" id="month-next" class="icon-btn" aria-label="Дараах сар"><i data-i="right"></i></button>
-      </div>
-    </header>
-
-    <!-- Нүүрний хамгийн эхний хариулт: дансанд хэд үлдсэн бэ -->
-    <section class="hero" id="overview" aria-label="Өрхийн данс ба хуримтлал"></section>
+      <!-- Нүүрний хамгийн эхний хариулт: дансанд хэд үлдсэн бэ -->
+      <section class="hero" id="overview" aria-label="Өрхийн данс ба хуримтлал"></section>
+    </div>
 
     <main>
       <!-- Нүүр -->
       <section class="view" data-view="home">
-        <div class="col col-form">
         <!-- Шууд нэмэх: + дарахгүй. Цонх нээгдэхэд энэ маягт тэнд очно. Дүн бичихэд бусад талбар гарна. -->
         <section class="quick-card" id="quick-home" aria-label="Гүйлгээ нэмэх">
           <form id="tx-form" novalidate>
@@ -98,6 +115,8 @@
               <div class="chips" id="chips"></div>
               <div class="cats" id="cats" role="group" aria-label="Ангилал"></div>
               <div class="accs" id="accs" role="group" aria-label="Аль данснаас"></div>
+              <!-- Орлого хуваахад данс бүрт хэд орохыг харуулна -->
+              <div class="split" id="split" hidden></div>
               <div class="note-row">
                 <input class="quick-note" id="note" type="text" maxlength="200" placeholder="Тайлбар" enterkeyhint="done" autocomplete="off" aria-label="Тайлбар, заавал биш">
                 <button type="button" id="extra-toggle" class="extra-toggle"></button>
@@ -111,10 +130,13 @@
           </form>
         </section>
         <section class="card" id="home-empty" hidden></section>
-        </div>
-        <div class="col">
-        <section class="card" id="tasks" aria-label="Орлогоо данс руу хуваарилах" hidden></section>
-        <section class="card" id="summary"></section>
+        <!-- Дараагийн ганц алхам: орлогоо данс руугаа шилжүүлэх. Дарахад цонх нээгдэнэ. -->
+        <section id="tasks" aria-label="Орлогоо данс руугаа шилжүүлэх" hidden></section>
+      </section>
+
+      <!-- Амжилт -->
+      <section class="view" data-view="ach">
+        <section class="card span-all" id="achievements" aria-label="Бидний амжилтууд"></section>
         <div class="ticker-wrap" id="ticker-wrap">
           <button type="button" id="ticker" class="ticker" aria-live="polite" title="Дараагийн мессеж"></button>
           <button type="button" id="ticker-close" class="ticker-x" aria-label="Мэдэгдлийг хаах"><i data-i="x"></i></button>
@@ -127,31 +149,32 @@
           </div>
           <div id="coins" class="coins"></div>
         </section>
-        </div>
       </section>
 
-      <!-- Амжилт -->
-      <section class="view" data-view="ach">
-        <section class="card span-all" id="achievements" aria-label="Бидний амжилтууд"></section>
-      </section>
-
-      <!-- Гүйлгээ -->
+      <!-- Гүйлгээ: энэ сар -->
       <section class="view" data-view="tx">
+        <div class="seg span-all" role="group" aria-label="Хугацаа">
+          <button type="button" data-go="tx" data-seg-month aria-pressed="true">Энэ сар</button>
+          <button type="button" data-go="history" aria-pressed="false">Сараар</button>
+        </div>
         <section class="card" id="breakdown"></section>
-        <section class="card" id="expenses"></section>
-        <section class="card" id="incomes"></section>
+        <section class="card" id="txs" aria-label="Гүйлгээний жагсаалт"></section>
       </section>
 
-      <!-- Түүх -->
+      <!-- Гүйлгээ: сараар -->
       <section class="view" data-view="history">
-        <section class="card span-all" id="history"></section>
+        <div class="seg span-all" role="group" aria-label="Хугацаа">
+          <button type="button" data-go="tx" data-seg-month aria-pressed="false">Энэ сар</button>
+          <button type="button" data-go="history" aria-pressed="true">Сараар</button>
+        </div>
+        <section class="card" id="history" aria-label="Сар бүрийн орлого, зарлага"></section>
+        <section class="card" id="summary"></section>
         <section class="card span-all" id="audit"></section>
       </section>
 
       <!-- Чат -->
       <section class="view" data-view="chat">
         <section class="chat-panel span-all" id="chat-panel" aria-label="Чат">
-          <header class="chat-head" id="chat-head"></header>
           <div class="chat-log" id="chat-log" role="log"></div>
           <p class="chat-missing empty" id="chat-missing" hidden></p>
           <form class="chat-compose" id="chat-form">
@@ -163,17 +186,18 @@
 
       <!-- Бусад -->
       <section class="view" data-view="more">
-        <details class="set" open>
-          <summary><span class="set-i"><i data-i="user"></i></span><span><b>Профайл</b><small>Зураг, хань урих, гарах</small></span><i data-i="down" class="chev"></i></summary>
+        <details class="set me">
+          <summary><span id="me-av"></span><span><b id="me-name"></b><small id="me-sub"></small></span><i data-i="down" class="chev"></i></summary>
           <section class="set-body" id="profile"></section>
         </details>
+        <section id="invite" hidden></section>
         <details class="set">
-          <summary><span class="set-i"><i data-i="split"></i></span><span><b>Орлогын хуваарилалт</b><small>Сарын зорилт, хувь, орлогын төрөл</small></span><i data-i="down" class="chev"></i></summary>
+          <summary><span class="set-i"><i data-i="split"></i></span><span><b>Орлогын хуваарилалт</b><small id="sum-rules">Сарын зорилт, хувь, орлогын төрөл</small></span><i data-i="down" class="chev"></i></summary>
           <section class="set-body" id="rules"></section>
           <section class="set-body" id="income-types"></section>
         </details>
         <details class="set">
-          <summary><span class="set-i"><i data-i="palette"></i></span><span><b>Харагдах байдал</b><small>Өнгө, арын дэвсгэр, хөдөлгөөн</small></span><i data-i="down" class="chev"></i></summary>
+          <summary><span class="set-i"><i data-i="palette"></i></span><span><b>Харагдах байдал</b><small id="sum-look">Өнгө, арын дэвсгэр, хөдөлгөөн</small></span><i data-i="down" class="chev"></i></summary>
           <section class="set-body" id="theme-card">
             <div class="theme-pick" id="theme-seg" role="radiogroup" aria-label="Сэдэв">
               <button type="button" role="radio" data-theme-set="light"><span class="sw sw-light" aria-hidden="true"><i></i></span>Гэрэл</button>
@@ -186,23 +210,21 @@
           </section>
         </details>
         <details class="set">
-          <summary><span class="set-i"><i data-i="music"></i></span><span><b>Хөгжим</b><small>Асаах, уур амьсгал, өөрийн жагсаалт</small></span><i data-i="down" class="chev"></i></summary>
+          <summary><span class="set-i"><i data-i="music"></i></span><span><b>Хөгжим</b><small id="sum-music">Асаах, уур амьсгал, өөрийн жагсаалт</small></span><i data-i="down" class="chev"></i></summary>
           <!-- Видео зөвхөн энд харагдана: бусад хуудасны агуулгыг дарахгүй -->
           <div id="yt-stage" class="yt-stage" hidden><div id="yt-frame" class="yt-frame"></div></div>
           <section class="set-body" id="music-card"></section>
         </details>
         <details class="set">
-          <summary><span class="set-i"><i data-i="bell"></i></span><span><b>Мэдэгдэл</b><small>Гэр бүлийнхэн гүйлгээ нэмэхэд</small></span><i data-i="down" class="chev"></i></summary>
+          <summary><span class="set-i"><i data-i="bell"></i></span><span><b>Мэдэгдэл</b><small id="sum-notif">Гэр бүлийнхэн гүйлгээ нэмэхэд</small></span><i data-i="down" class="chev"></i></summary>
           <section class="set-body" id="notif-card"></section>
         </details>
         <details class="set">
-          <summary><span class="set-i"><i data-i="shield"></i></span><span><b>Мэдээлэл ба данс</b><small>Бодлого, татаж авах, данс устгах</small></span><i data-i="down" class="chev"></i></summary>
+          <summary><span class="set-i"><i data-i="shield"></i></span><span><b>Мэдээлэл ба данс</b><small>Татах, бодлого, устгах</small></span><i data-i="down" class="chev"></i></summary>
           <section class="set-body" id="data-card"></section>
         </details>
       </section>
     </main>
-
-    <button type="button" id="fab" class="fab" aria-label="Гүйлгээ нэмэх"><i data-i="plus"></i></button>
 
     <!-- Гүйлгээний цонх: нүүр дээрх маягт нээгдэхэд энд орно. -->
     <dialog id="tx-sheet" class="sheet" aria-labelledby="tx-sheet-title">
@@ -213,6 +235,14 @@
       <div id="tx-sheet-slot"></div>
     </dialog>
 
+    <!-- Орлогоо данс руугаа шилжүүлэх -->
+    <dialog id="task-sheet" class="sheet" aria-labelledby="task-title">
+      <div class="sheet-head">
+        <h2 id="task-title"></h2>
+        <button type="button" class="icon-x" data-close aria-label="Хаах"><i data-i="x"></i></button>
+      </div>
+      <div id="task-body"></div>
+    </dialog>
 
     <!-- Амжилт нэмэх -->
     <dialog id="ach-sheet" class="sheet" aria-labelledby="ach-sheet-title">
@@ -275,9 +305,8 @@
       <button type="button" data-go="home"><i data-i="home"></i>Нүүр</button>
       <button type="button" data-go="tx"><i data-i="list"></i>Гүйлгээ</button>
       <button type="button" data-go="ach"><i data-i="trophy"></i>Амжилт</button>
-      <button type="button" data-go="history"><i data-i="chart"></i>Түүх</button>
       <button type="button" data-go="chat"><i data-i="chat"></i><i class="tab-badge" id="chat-badge" hidden>0</i>Чат</button>
-      <button type="button" data-go="more"><i data-i="gear"></i>Бусад</button>
+      <button type="button" data-go="more"><i data-i="sliders"></i>Бусад</button>
     </nav>
   </div>
 

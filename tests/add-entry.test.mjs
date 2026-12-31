@@ -8,32 +8,17 @@ import { createServer } from 'node:http';
 import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { resolveFab } from '../js/fab.js';
+import { fabHidden } from '../js/fab.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const HH = 'a0000000-0000-4000-8000-0000000000a1';
 const USER = 'b0000000-0000-4000-8000-0000000000b1';
 const PARTNER = 'c0000000-0000-4000-8000-0000000000c1';
 
-test('home hides the add button because the form is already on screen', () => {
-  const home = resolveFab({
-    view: 'home',
-    overlapsAt: () => true,
-  });
-  assert.equal(home.hidden, true);
-  assert.equal(home.lift, 0);
-
-  const tx = resolveFab({ view: 'tx', overlapsAt: (lift) => lift < 112 });
-  assert.equal(tx.hidden, false);
-  assert.equal(tx.lift, 112);
-
-  assert.equal(resolveFab({ view: 'home' }).hidden, true);
-  assert.equal(resolveFab({ view: 'ach' }).hidden, false);
-  assert.equal(resolveFab({ view: 'history' }).hidden, false);
-  assert.equal(resolveFab({ view: 'chat', overlapsAt: () => false }).hidden, true);
-  assert.equal(resolveFab({ view: 'more' }).hidden, true);
-  assert.equal(resolveFab({ view: 'tx', sheetOpen: true }).hidden, true);
-  assert.equal(resolveFab({ view: 'tx', hiddenByScroll: true }).hidden, true);
+test('the add button shows only where neither the form nor another add button is on screen', () => {
+  for (const view of ['home', 'ach', 'chat', 'more']) assert.equal(fabHidden({ view }), true, view);
+  for (const view of ['tx', 'history']) assert.equal(fabHidden({ view }), false, view);
+  assert.equal(fabHidden({ view: 'tx', sheetOpen: true }), true);
 });
 
 test('logged-in household owner sees the inline add form on Home and saves through insert', async () => {
@@ -125,7 +110,7 @@ test('logged-in household owner sees the inline add form on Home and saves throu
     assert.equal(expenseInserts[0].row.note, 'Талх');
     assert.equal(expenseInserts[0].row.created_by, USER);
     assert.equal(expenseInserts[0].row.account, undefined);
-    assert.equal(await page.$eval('#expenses', (el) => el.textContent.includes('Талх')), true);
+    assert.equal(await page.$eval('#txs', (el) => el.textContent.includes('Талх')), true);
 
     await page.waitForFunction(() => !document.querySelector('.toast'));
     await page.$eval('.tabbar button[data-go="tx"]', (el) => el.click());
@@ -181,8 +166,8 @@ test('income can go straight into one account instead of being split', async () 
     await page.waitForFunction(() => document.querySelector('#app') && !document.querySelector('#app').hidden && document.body.dataset.view === 'home', { timeout: 15000 });
 
     await page.click('#quick [data-kind="income"]');
-    // Маягт нээгдэж дээш гүйнэ: "Хадгалах" доод цэсний ард үлдэх ёсгүй
-    await page.waitForFunction(() => document.querySelector('#save').getBoundingClientRect().bottom <= document.querySelector('.tabbar').getBoundingClientRect().top, { timeout: 3000 });
+    // Маягт бүтэн дэлгэц болно: "Хадгалах" дэлгэцэд багтаж, доод цэсний ард үлдэх ёсгүй
+    await page.waitForFunction(() => document.querySelector('#save').getBoundingClientRect().bottom <= Math.min(innerHeight, document.querySelector('.tabbar').getBoundingClientRect().top), { timeout: 3000 });
     await new Promise((r) => setTimeout(r, 300));
     const accs = await page.$eval('#accs', (el) => ({
       hidden: el.hidden,
@@ -191,7 +176,7 @@ test('income can go straight into one account instead of being split', async () 
       pressed: el.querySelector('[aria-pressed="true"]')?.dataset.acc,
     }));
     assert.equal(accs.hidden, false, 'account choice is hidden for income');
-    assert.match(accs.label, /Аль дансанд/);
+    assert.match(accs.label, /Хаашаа хийх вэ/);
     assert.deepEqual(accs.keys, ['split', 'household', 'goal', 'risk']);
     assert.equal(accs.pressed, 'split', 'income is not split by default');
 
@@ -207,12 +192,22 @@ test('income can go straight into one account instead of being split', async () 
     await page.waitForSelector('.celebrate');
     assert.match(await page.$eval('.celebrate', (el) => el.textContent), /Зорилтот дансанд шууд/);
     await page.click('.celebrate .cel-ok');
-    assert.equal(await page.$eval('#incomes', (el) => el.textContent.includes('Зорилтот дансанд')), true);
-    // Дараагийн орлого дахин хуваарилах горимоос эхэлнэ
+    // Баярын цонхны товч шилжүүлэх цонхыг шууд нээнэ: зөвхөн сонгосон данс, бүтэн дүнгээрээ
+    await page.waitForFunction(() => { const d = document.querySelector('#task-sheet'); return d.open && d.getAnimations().every((a) => a.playState === 'finished'); });
+    const task = await page.$$eval('#task-sheet .task', (els) => els.map((el) => el.textContent.replace(/\s+/g, ' ').trim()));
+    assert.equal(task.length, 1);
+    assert.match(task[0], /Зорилтот 300,000₮/);
+    await page.click('#task-sheet [data-close]');
+    assert.equal(await page.$eval('#txs', (el) => el.textContent.includes('Зорилтот дансанд')), true);
+    // Хадгалсны дараа Нүүр зарлагаас эхэлнэ. Дараагийн орлого дахин хуваах горимоос эхэлнэ.
+    assert.equal(await page.evaluate(() => document.body.classList.contains('entry')), false);
+    await page.click('#quick [data-kind="income"]');
     assert.equal(await page.$eval('#accs [aria-pressed="true"]', (el) => el.dataset.acc), 'split');
 
     // Хуваарилах (үндсэн) — alloc илгээхгүй. Баярын цонхны дараах зөөлөн гүйлгэлт дуусахыг хүлээнэ.
     await page.type('#amount', '100000');
+    const split = await page.$eval('#split', (el) => el.textContent.replace(/\s+/g, ' '));
+    assert.match(split, /Зорилтот 50% *50,000₮/, 'goal is already met, so the split preview must match the ledger');
     await page.$eval('#save', (el) => el.scrollIntoView({ block: 'center' }));
     await new Promise((r) => setTimeout(r, 800));
     await page.click('#save');
@@ -412,7 +407,8 @@ function chain(table) {
       const list = Array.isArray(row) ? row : [row];
       op.inserted = list;
       tables[table] = tables[table] || [];
-      tables[table].push(...list.map((item) => ({ ...item })));
+      // Мэдээллийн сангийн анхдагч утгууд: дахин ачаалахад мөр алга болохгүй
+      tables[table].push(...list.map((item) => ({ id: crypto.randomUUID(), deleted: false, mock: false, created_by: USER, created_at: new Date().toISOString(), ...item })));
       window.__inserts = window.__inserts || [];
       for (const item of list) window.__inserts.push({ table, row: item });
       return b;

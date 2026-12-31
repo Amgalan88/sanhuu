@@ -2,8 +2,8 @@ import {
   TARGET, ACCOUNTS, SAVING_KEYS, EXPENSE_CATEGORIES, INCOME_SOURCES, categoryOf, sourceOf, expenseAccount,
   buildLedger, emptyMonth, monthKey, addMonths, monthLabel, todayISO, spendLevel,
   fmt, fmtNum, fmtShort, fmtSigned, incomeSplits, MINUS, parseAmount, describe,
-  applyIncomeTypes, cleanAlloc, splitByPct, allocLabel, DEFAULT_SOURCES, accountKey, accountOf, MERGED_INTO,
-  directAlloc, directAccount,
+  applyIncomeTypes, cleanAlloc, splitByPct, allocLabel, DEFAULT_SOURCES, accountKey, MERGED_INTO,
+  directAlloc, directAccount, dailyAllowance,
 } from './finance.js';
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 import { SupabaseStore, LocalStore, uuid } from './store.js';
@@ -31,7 +31,7 @@ import { LEGAL } from './legal-config.js';
 import { CONSENT_REQUIRED, consentCheckboxHtml, signupAllowed } from './consent.js';
 import { downloadFiles, exportFiles } from './export.js';
 import { canConfirmDelete, renderDataSettings } from './account.js';
-import { resolveFab } from './fab.js';
+import { fabHidden } from './fab.js';
 import { icon, paintIcons } from './icons.js';
 import {
   clearChallenge, detectSmsDevice, formatCountdown, loadChallenge, normalizeMnPhone, passwordError,
@@ -64,7 +64,6 @@ const ACH_EMOJIS = ['🏆', '🎉', '🏠', '✈️', '🎯', '💍', '👶', '�
 const SAVED_MILESTONES = [1e6, 3e6, 5e6, 10e6, 20e6, 30e6, 50e6, 100e6];
 const LIST = { income: 'incomes', expense: 'expenses', achievement: 'achievements' };
 const THEMES = ['light', 'dark', 'comfort'];
-const THEME_COLOR = { light: '#0a2461', dark: '#060d22', comfort: '#4a3a28' };
 
 const ACTION = {
   add: ['нэмсэн', 'нэмлээ'], delete: ['устгасан', 'устгалаа'], undo: ['буцаасан', 'буцаалаа'],
@@ -97,7 +96,8 @@ const S = {
   transfers: [],          // байршуулсан хуваарилалт { income_id, account, amount }
   transfersMissing: false,
   splits: {},             // орлого бүрийн хуваарилалт: { [income.id]: { household, … } }
-  taskOpen: {},           // хэрэглэгчийн нээж хаасан даалгавар: { [income.id]: true|false }
+  taskIncome: null,       // шилжүүлэх цонхонд нээлттэй орлого
+  allCats: false,         // задаргаанд бүх ангиллыг харуулах
   busy: new Set(),        // илгээж буй даалгавар (давхар дарахаас сэргийлнэ)
   fresh: null,            // дөнгөж бүртгэсэн орлого (даалгаврыг тодруулна)
   txPending: [],          // optimistic нэмэлт/устгалт (түр id → жинхэнэ id)
@@ -142,6 +142,7 @@ boot();
 async function boot() {
   applyTheme(getTheme());
   initBackdrop(); // цас · бороо · нар · навч
+  syncThemeColor();
   initMusic(); // нээмэгц хөгжим эхэлнэ (хөтөч хүлээлгэвэл анхны хүрэлтээр)
   onMusicChange(renderMusic);
   registerSW(); // push мэдэгдэл, апп болгон суулгах
@@ -737,15 +738,14 @@ function buildQuick() {
   $('#date').value = todayISO();
 
   $$('.kind button').forEach((b) => b.addEventListener('click', () => {
-    if (S.q.kind === b.dataset.kind) return;
-    S.q.kind = b.dataset.kind;
-    S.q.cat = S.q.kind === 'income' ? 'salary' : null;
-    S.q.acc = S.q.kind === 'income' ? 'split' : 'household';
-    S.q.amount = 0;
-    amount.value = '';
-    renderQuickControls();
-    updateQuick();
+    if (S.q.kind !== b.dataset.kind) resetQuick(b.dataset.kind);
   }));
+  $('#entry-close').addEventListener('click', () => {
+    $('#note').value = '';
+    $('#date').value = todayISO();
+    updateExtraLabel();
+    resetQuick('expense');
+  });
 
   amount.addEventListener('input', () => {
     const pos = amount.selectionStart ?? amount.value.length;
@@ -801,13 +801,20 @@ function buildQuick() {
   updateExtraLabel();
 }
 
-/** Маягт нээгдэхэд "Хадгалах" товч доод цэсний ард үлдвэл маягтыг дээш гүйлгэнэ */
-function revealSave() {
-  const home = $('#quick-home');
-  if (S.view !== 'home' || !home.contains($('#save'))) return;
-  if ($('#save').getBoundingClientRect().bottom <= $('.tabbar').getBoundingClientRect().top) return;
-  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  home.scrollIntoView({ block: 'start', behavior: calm ? 'auto' : 'smooth' });
+/** Маягтыг хоослоод тухайн төрлөөс эхэлнэ */
+function resetQuick(kind) {
+  S.q = { kind, amount: 0, cat: kind === 'income' ? 'salary' : null, acc: kind === 'income' ? 'split' : 'household' };
+  $('#amount').value = '';
+  renderQuickControls();
+  updateQuick();
+}
+
+/** Нүүр дээр бичиж эхлэхэд маягт бүтэн дэлгэц болно: "Хадгалах" хүртэл бүгд нэг дор багтана */
+function syncEntry() {
+  const on = S.view === 'home' && !$('#tx-sheet').open && $('#quick').classList.contains('open');
+  if (document.body.classList.contains('entry') === on) return;
+  document.body.classList.toggle('entry', on);
+  scrollTo(0, 0);
 }
 
 function updateExtraLabel() {
@@ -827,14 +834,15 @@ function renderQuickControls() {
   const theme = getTheme();
   $('#cats').innerHTML = list.map((c) => `
     <button type="button" class="cat" data-cat="${c.key}" aria-pressed="false"${isExp ? ` style="${categoryStyle(c.key, theme)}"` : ''}>
-      <span class="e">${c.emoji}</span>${esc(c.name)}
+      <span class="e">${c.emoji}</span>${esc(c.short || c.name)}
     </button>`).join('');
   // Зарлагыг аль данснаас гаргах: өрх (үндсэн), 🎯 зорилтот эсвэл 🛡️ эрсдэлийн сан.
   // Орлогыг: 📐 хуваарилах (үндсэн) эсвэл аль нэг дансанд шууд.
   const accBtn = (key, label, color) => `<button type="button" class="acc" data-acc="${key}" style="--c:${color}" aria-pressed="false">${label}</button>`;
-  $('#accs').setAttribute('aria-label', isExp ? 'Аль данснаас' : 'Аль дансанд');
-  $('#accs').innerHTML = `<span class="accs-label">${isExp ? 'Аль данснаас' : 'Аль дансанд'}</span>`
-    + (isExp ? '' : accBtn('split', 'Хуваарилах', 'var(--gold-fill)'))
+  const ask = isExp ? 'Аль данснаас' : 'Хаашаа хийх вэ';
+  $('#accs').setAttribute('aria-label', ask);
+  $('#accs').innerHTML = `<span class="accs-label">${ask}</span>`
+    + (isExp ? '' : accBtn('split', 'Хуваах', 'var(--gold-fill)'))
     + ACCOUNTS.map((a) => accBtn(a.key, esc(a.short), a.color)).join('');
 }
 
@@ -850,10 +858,8 @@ function updateQuick() {
   sign.textContent = isExp ? MINUS : '+';
   sign.className = `sign ${isExp ? 'neg' : 'pos'}`;
   // Нүүрэнд эхлээд зөвхөн дүн, ангилал. Аль нэгийг нь бөглөмөгц үлдсэн нь гарна.
-  const box = $('#quick');
-  const wasOpen = box.classList.contains('open');
-  box.classList.toggle('open', !isExp || amount > 0 || !!cat);
-  if (!wasOpen && box.classList.contains('open')) revealSave();
+  $('#quick').classList.toggle('open', !isExp || amount > 0 || !!cat);
+  syncEntry();
 
   const btn = $('#save');
   const ready = amount > 0 && cat;
@@ -867,12 +873,14 @@ function updateQuick() {
   const m = monthKey(date);
   const p = $('#preview');
   let text = '', cls = '';
+  let head = ['', 0]; // намхан толгойд: юу, хэд болох
 
   if (fund) {
     const hypo = amount > 0 ? [...S.expenses, { date, amount, account: acc }] : S.expenses;
     const L = ledgerOf(S.incomes, hypo, m);
     const left = (L.find((x) => x.month === m) || emptyMonth(m)).balances[acc];
     const a = ACC[acc];
+    head = [`${a.name}: ${amount ? 'хадгалсны дараа' : 'одоо'}`, left];
     if (!amount) {
       text = `${a.name}: одоо ${fmt(left)} байна`;
       cls = left < 0 ? 'bad' : '';
@@ -888,6 +896,7 @@ function updateQuick() {
     const L = ledgerOf(S.incomes, hypo, m);
     const r = L.find((x) => x.month === m) || emptyMonth(m);
     const left = r.householdLeft;
+    head = [amount ? 'Хадгалсны дараа өрхөд үлдэнэ' : 'Өрхийн дансанд үлдсэн', left];
     if (!amount) {
       text = `Өрхийн дансанд ${fmt(left)} байна`;
       cls = left < 0 ? 'bad' : '';
@@ -904,6 +913,7 @@ function updateQuick() {
   } else if (direct) {
     const L = ledgerOf(S.incomes, S.expenses, m);
     const now = (L.find((x) => x.month === m) || emptyMonth(m)).balances[acc];
+    head = [`${direct.name}: ${amount ? 'хадгалсны дараа' : 'одоо'}`, now + amount];
     text = amount
       ? `${direct.to} шууд ${fmtSigned(amount, 'income')} орж, ${fmt(now + amount)} болно`
       : `Хуваарилахгүй, бүтнээрээ ${direct.to.toLowerCase()} орно`;
@@ -927,11 +937,32 @@ function updateQuick() {
       cls = 'ok';
     } else {
       text = `Зорилтоос ${fmt(after - goal)} илүү. Илүүг нь Зорилтот, Эрсдэлийн санд хувааж хийнэ.`;
-      cls = 'ok';
+      cls = amount ? 'ok tell' : '';
     }
   }
   p.textContent = text;
   p.className = `preview ${cls}`;
+  if (!isExp && !direct) {
+    const sum = S.incomes.filter((r) => monthKey(r.date) === m).reduce((t, r) => t + r.amount, 0) + amount;
+    head = [`${amount ? 'Хадгалсны дараа ' : ''}${monthLabel(m, false)}ын орлого`, sum];
+  }
+  $('#entry-label').textContent = head[0];
+  $('#entry-value').textContent = fmt(head[1]);
+  $('#entry-value').classList.toggle('neg', head[1] < 0);
+  renderSplit(isExp || direct ? null : { amount, date, source: cat });
+}
+
+/** Орлого хуваахад данс бүрт яг хэд орох вэ: дэвтэртэй ижил дүрмээр бодно */
+function renderSplit(q) {
+  const box = $('#split');
+  box.hidden = !q?.amount;
+  if (box.hidden) { box.innerHTML = ''; return; }
+  const row = { id: 'draft', ...q, alloc: sourceOf(q.source)?.alloc || null, created_at: '9999' };
+  const parts = incomeSplits([...S.incomes, row], goalTarget()).draft;
+  const share = (k) => (parts[k] / q.amount) * 100;
+  box.innerHTML = `
+    <div class="split-bar" aria-hidden="true">${ACCOUNTS.filter((a) => parts[a.key]).map((a) => `<i style="width:${share(a.key)}%;background:var(--acc-${a.key})"></i>`).join('')}</div>
+    <ul>${ACCOUNTS.filter((a) => parts[a.key]).map((a) => `<li style="--c:var(--acc-${a.key})"><span>${a.name} <small>${Math.round(share(a.key))}%</small></span><b class="num">${fmt(parts[a.key])}</b></li>`).join('')}</ul>`;
 }
 
 function shake(el) {
@@ -960,10 +991,8 @@ async function save() {
 
   S.saving = true;
   $('#save').classList.add('busy');
-  S.q.amount = 0;
-  if (kind === 'expense') { S.q.cat = null; S.q.acc = 'household'; } else S.q.acc = 'split';
-  $('#amount').value = '';
   $('#note').value = '';
+  resetQuick('expense');
   S.month = m;
   // Жагсаалт, нийт дүн серверийн хариуг хүлээхгүй. Амжилтгүй бол applyTx буцаана.
   applyTx(optimisticAdd(txState(), {
@@ -1062,8 +1091,7 @@ function renderAll() {
   renderTasks();
   renderCoins();
   renderBreakdown();
-  renderExpenses();
-  renderIncomes();
+  renderTxs();
   renderHistory();
   renderAudit();
   renderMore();
@@ -1085,6 +1113,10 @@ function renderMonthNav() {
   const opts = monthOptions();
   if (!opts.includes(S.month)) S.month = currentMonth();
   $('#month-select').innerHTML = opts.map((m) => `<option value="${m}" ${m === S.month ? 'selected' : ''}>${monthLabel(m)}</option>`).join('');
+  const cur = currentMonth();
+  const name = monthLabel(S.month, S.month.slice(0, 4) !== cur.slice(0, 4));
+  $('#month-name').textContent = name;
+  $$('[data-seg-month]').forEach((b) => { b.textContent = S.month === cur ? 'Энэ сар' : name; });
   const i = opts.indexOf(S.month);
   $('#month-prev').disabled = i >= opts.length - 1;
   $('#month-next').disabled = i <= 0;
@@ -1187,7 +1219,7 @@ function renderHomeState() {
   }
   const overview = $('#overview');
   const summary = $('#summary');
-  const coins = document.querySelector('.coins-card');
+  const coins = $('.coins-card');
   if (overview) overview.hidden = empty;
   if (summary) summary.hidden = empty;
   if (coins) coins.hidden = empty;
@@ -1204,12 +1236,21 @@ function renderSummary() {
   const shown = syncAllocTween(allocTargets(r));
   const totalNow = ACCOUNTS.reduce((s, a) => s + (shown[`n:${a.key}`] || 0), 0);
   const aria = ACCOUNTS.map((a) => `${a.name} ${fmt(r.alloc[a.key])}`).join(', ');
-  const extra = r.carryIn || r.excess > 0 || SAVING_KEYS.some((k) => r.withdrawn[k]);
+  const extra = r.excess > 0 || SAVING_KEYS.some((k) => r.withdrawn[k]);
+  const line = (name, value, cls = '') => `<li><span>${name}</span><b class="num ${cls}">${value}</b></li>`;
 
   $('#summary').innerHTML = `
-    <div class="card-head"><h2>${monthLabel(S.month, false)}ын орлого</h2><b class="num">${fmt(r.income)}</b></div>
+    <h2>${monthLabel(S.month, S.month.slice(0, 4) !== currentMonth().slice(0, 4))}</h2>
+    <ul class="kv">
+      ${line('Орлого', fmt(r.income), 'pos')}
+      ${line('Зарлага', fmt(r.spent + r.fundSpent))}
+      ${r.fundSpent ? line('Үүнээс хуримтлалаас', fmt(r.fundSpent)) : ''}
+      ${r.carryIn ? line('Өмнөх сараас шилжсэн', signed(r.carryIn), r.carryIn < 0 ? 'neg' : '') : ''}
+      ${line('Өрхөд үлдсэн', fmt(r.householdLeft), r.householdLeft < 0 ? 'neg' : '')}
+    </ul>
+    <h3>Орлогын зорилт</h3>
     <div class="bar" role="progressbar" aria-valuenow="${Math.round(goalPct)}" aria-valuemin="0" aria-valuemax="100" aria-label="${esc(goalName())}"><i style="width:${goalPct}%"></i></div>
-    <div class="between" data-goal="${goal}"><span>Зорилт ${fmt(goal)}</span><span class="${r.income >= goal ? 'pos' : ''}">${goalText}</span></div>
+    <div class="between" data-goal="${goal}"><span>${fmt(goal)}</span><span class="${r.income >= goal ? 'pos' : ''}">${goalText}</span></div>
 
     <div class="alloc" id="alloc-chart" role="img" aria-label="Орлогын хуваарилалт. ${esc(aria)}">
       <h3>Хаашаа хуваарилсан</h3>
@@ -1219,7 +1260,7 @@ function renderSummary() {
         const share = totalNow > 0 ? Math.round((amount / totalNow) * 100) : a.pct;
         return `<div class="alloc-row">
           <div class="alloc-top"><span>${a.name} <span class="muted" data-alloc-pct="${a.key}">${share}%</span></span><b class="num" data-alloc-amt="${a.key}">${fmt(amount)}</b></div>
-          <div class="alloc-track"><i data-acc="${a.key}" style="width:${width}%;background:${a.color}"></i></div>
+          <div class="alloc-track"><i data-acc="${a.key}" style="width:${width}%;background:var(--acc-${a.key})"></i></div>
         </div>`;
       }).join('')}
     </div>
@@ -1227,9 +1268,8 @@ function renderSummary() {
     ${extra ? `<details ${open}>
       <summary>Дэлгэрэнгүй</summary>
       <ul class="kv">
-        <li><span>Өмнөх сараас шилжсэн</span><b class="num ${r.carryIn < 0 ? 'neg' : ''}">${signed(r.carryIn)}</b></li>
-        ${SAVING_KEYS.filter((k) => r.withdrawn[k]).map((k) => `<li><span>${ACC[k].from} гарсан</span><b class="num">${fmtSigned(r.withdrawn[k], 'expense')}</b></li>`).join('')}
-        ${r.excess > 0 ? SAVING_KEYS.map((k) => `<li><span>Илүүдлээс ${ACC[k].to.toLowerCase()}</span><b class="num">+${fmt(r.std[k] - (goal * ACC[k].pct) / 100)}</b></li>`).join('') : ''}
+        ${SAVING_KEYS.filter((k) => r.withdrawn[k]).map((k) => line(`${ACC[k].from} гарсан`, fmtSigned(r.withdrawn[k], 'expense'))).join('')}
+        ${r.excess > 0 ? SAVING_KEYS.map((k) => line(`Илүүдлээс ${ACC[k].to.toLowerCase()}`, `+${fmt(r.std[k] - (goal * ACC[k].pct) / 100)}`)).join('') : ''}
       </ul>
     </details>` : ''}`;
 }
@@ -1241,18 +1281,17 @@ function renderOverview() {
   const spentPct = r.available > 0 ? pct(r.spent, r.available) : r.spent ? 100 : 0;
   const past = S.month !== currentMonth();
   const left = r.householdLeft;
+  const daily = past ? 0 : dailyAllowance(left, todayISO());
 
   $('#overview').innerHTML = `
-    <div class="hero-in">
-      <div class="ov-house">
-        <small>${left < 0 ? 'Өрхийн данс хэтэрсэн' : past ? `${monthLabel(S.month, false)}ын эцэст өрхөд үлдсэн` : 'Өрхийн дансанд үлдсэн'}</small>
-        <b class="num ${left < 0 ? 'neg' : ''}">${fmt(Math.abs(left))}</b>
-        <div class="bar ${lvl}" role="progressbar" aria-valuenow="${Math.round(spentPct)}" aria-valuemin="0" aria-valuemax="100" aria-label="Өрхийн зарцуулалт ${Math.round(spentPct)}%"><i style="width:${spentPct}%"></i></div>
-        <div class="ov-sub"><span>Зарцуулсан ${fmt(r.spent)}</span><span>${left < 0 ? 'дараа сараас хасагдана' : `${Math.round(spentPct)}%`}</span></div>
-      </div>
-      <div class="ov-saved">
-        ${SAVING_KEYS.map((k) => `<div style="--c:${ACC[k].color}"><small>${ACC[k].name}</small><b class="num ${r.balances[k] < 0 ? 'neg' : ''}">${fmt(r.balances[k])}</b></div>`).join('')}
-      </div>
+    <small>${left < 0 ? 'Өрхийн данс хэтэрсэн' : past ? `${monthLabel(S.month, false)}ын эцэст өрхөд үлдсэн` : 'Өрхөд үлдсэн'}</small>
+    <b class="num ov-left ${left < 0 ? 'neg' : ''}">${fmt(Math.abs(left))}</b>
+    ${daily ? `<p class="ov-day">Өдөрт <b class="num">${fmt(daily)}</b> хүртэл зарцуулж болно</p>`
+      : left < 0 ? '<p class="ov-day">Дараа сарын мөнгөнөөс хасагдана</p>' : ''}
+    <div class="bar ${lvl}" role="progressbar" aria-valuenow="${Math.round(spentPct)}" aria-valuemin="0" aria-valuemax="100" aria-label="Өрхийн зарцуулалт ${Math.round(spentPct)}%"><i style="width:${spentPct}%"></i></div>
+    <div class="ov-sub"><span>${fmt(r.spent)} зарцуулсан</span><span>${Math.round(spentPct)}%</span></div>
+    <div class="ov-saved">
+      ${SAVING_KEYS.map((k) => `<div style="--c:var(--acc-${k})"><small>${ACC[k].name}</small><b class="num ${r.balances[k] < 0 ? 'neg' : ''}">${fmt(r.balances[k])}</b></div>`).join('')}
     </div>`;
 }
 
@@ -1277,58 +1316,83 @@ function incomeTasks(r) {
   }).filter(Boolean);
 }
 
+function taskGroups() {
+  return inMonth(S.incomes).sort(byNewest).map((r) => {
+    const tasks = incomeTasks(r);
+    return { r, tasks, left: tasks.filter((t) => !t.done) };
+  });
+}
+const sumOf = (tasks) => tasks.reduce((s, t) => s + t.amount, 0);
+
+// Нүүрэнд зөвхөн дараагийн ганц алхам: аль орлогыг хаашаа шилжүүлэх. Дарахад цонх нээгдэнэ.
 function renderTasks() {
   const box = $('#tasks');
-  const incomes = inMonth(S.incomes).sort(byNewest);
-  box.hidden = !incomes.length;
-  if (!incomes.length) { box.innerHTML = ''; return; }
-
-  const groups = incomes.map((r) => ({ r, tasks: incomeTasks(r) }));
-  const left = groups.flatMap((g) => g.tasks).filter((t) => !t.done).length;
-  const pending = groups.filter((g) => g.tasks.some((t) => !t.done));
-  const finished = groups.filter((g) => g.tasks.every((t) => t.done));
-  const open = $('#tasks .t-finished')?.open ? 'open' : '';
-
-  // Нэг орлого нэг мөр. Хамгийн сүүлийнх нь (эсвэл дөнгөж нэмсэн нь) дэлгээтэй.
-  const first = pending.some((g) => g.r.id === S.fresh) ? S.fresh : pending[0]?.r.id;
-  box.innerHTML = `
-    <div class="card-head"><h2>Данс руугаа шилжүүлэх</h2>${left ? `<span class="hint">${left} үлдсэн</span>` : ''}</div>
-    ${S.transfersMissing ? '<p class="note">Байршуулсан тэмдэглэл одоогоор хадгалагдахгүй.</p>' : ''}
-    ${pending.length ? pending.map((g) => taskGroup(g, S.taskOpen[g.r.id] ?? g.r.id === first)).join('') : `<p class="tasks-clear">${icon('check')} Энэ сарын бүх орлого дансандаа байршсан</p>`}
-    ${finished.length ? `<details class="t-finished" ${open}><summary>Байршуулсан · ${finished.length}</summary>${finished.map((g) => taskGroup(g, !!S.taskOpen[g.r.id])).join('')}</details>` : ''}`;
+  const groups = taskGroups();
+  const pending = groups.filter((g) => g.left.length);
+  const g = pending.find((x) => x.r.id === S.fresh) || pending[0];
+  box.hidden = !groups.length;
+  if (!groups.length) box.innerHTML = '';
+  else if (g) {
+    const src = sourceOf(g.r.source);
+    box.innerHTML = `
+      <button type="button" class="next-step" data-open-tasks="${g.r.id}">
+        <span class="tx-emoji" aria-hidden="true">${src.emoji}</span>
+        <span class="tx-main"><b class="tx-title">${esc(src.name)}</b><small class="tx-sub">${fmt(sumOf(g.left))} · ${g.left.length} данс</small></span>
+        <span class="go">Шилжүүлэх${pending.length > 1 ? ` <small class="more-n" aria-label="нийт ${pending.length} орлого">${pending.length}</small>` : ''}</span>
+      </button>`;
+  } else {
+    box.innerHTML = `
+      <button type="button" class="next-step done" data-open-tasks="${groups[0].r.id}">${icon('check')}<span>Бүх орлого дансандаа байршсан</span></button>`;
+  }
+  if ($('#task-sheet').open) renderTaskSheet();
 }
 
-function taskGroup({ r, tasks }, open) {
-  const s = sourceOf(r.source);
-  const a = adminOf(r.created_by);
-  const left = tasks.filter((t) => !t.done).length;
-  return `
-    <details class="tgroup" data-income="${r.id}" ${open ? 'open' : ''}>
-      <summary>
-        <span class="tx-emoji" aria-hidden="true">${s.emoji}</span>
-        <span class="tx-main"><b class="tx-title">${esc(r.note || s.name)}</b><small class="tx-sub">${dayName(r.date, true)} · ${esc(a.name)}</small></span>
-        <span class="tg-right"><b class="num">${fmt(r.amount)}</b><small class="${left ? 'muted' : 'pos'}">${left ? `${left} данс үлдсэн` : 'байршсан'}</small></span>
-        ${icon('down', 'chev')}
-      </summary>
-      <ul class="list">${tasks.map((t) => taskRow(r, t)).join('')}</ul>
-      ${left > 1 ? `<button type="button" class="btn small block tg-all" data-done-all="${r.id}" ${S.busy.has(`${r.id}:*`) ? 'disabled' : ''}>Бүгдийг байршуулсан</button>` : ''}
-    </details>`;
+function openTaskSheet(id) {
+  S.taskIncome = id;
+  renderTaskSheet();
+  const sheet = $('#task-sheet');
+  if (!sheet.open) sheet.showModal();
+}
+
+let taskHtml = '';
+function renderTaskSheet() {
+  const groups = taskGroups();
+  const g = groups.find((x) => x.r.id === S.taskIncome) || groups[0];
+  if (!g) { $('#task-sheet').close(); return; }
+  const others = groups.filter((x) => x !== g);
+  const n = g.left.length;
+  $('#task-title').innerHTML = `${esc(sourceOf(g.r.source).name)} <span class="num">${fmt(g.r.amount)}</span>`;
+  const html = `
+    <p class="note">${n ? 'Банкны аппаараа шилжүүлээд, болсныг нь тэмдэглэ.' : 'Энэ орлого бүгд дансандаа байршсан.'}</p>
+    ${S.transfersMissing ? '<p class="note">Байршуулсан тэмдэглэл одоогоор хадгалагдахгүй.</p>' : ''}
+    <ul class="list">${g.tasks.map((t) => taskRow(g.r, t)).join('')}</ul>
+    ${n ? `<button type="button" class="save" data-done-all="${g.r.id}" ${S.busy.has(`${g.r.id}:*`) ? 'disabled' : ''}>${n > 1 ? `${n === g.tasks.length ? 'Бүгдийг' : `Үлдсэн ${n} дансыг`} байршуулсан` : 'Байршуулсан'}</button>` : ''}
+    ${others.length ? `<h3>Бусад орлого</h3><ul class="list">${others.map((x) => {
+      const src = sourceOf(x.r.source);
+      return `<li><button type="button" class="next-step" data-open-tasks="${x.r.id}">
+        <span class="tx-emoji" aria-hidden="true">${src.emoji}</span>
+        <span class="tx-main"><b class="tx-title">${esc(x.r.note || src.name)}</b><small class="tx-sub">${fmt(x.r.amount)} · ${dayName(x.r.date, true)}</small></span>
+        <span class="${x.left.length ? 'go' : 'pos'}">${x.left.length ? `${x.left.length} данс үлдсэн` : 'байршсан'}</span></button></li>`;
+    }).join('')}</ul>` : ''}`;
+  if (html === taskHtml) return; // өөрчлөлтгүй бол дарж буй товчийг солихгүй
+  taskHtml = html;
+  $('#task-body').innerHTML = html;
 }
 
 function taskRow(r, t) {
   const key = `${r.id}:${t.acc.key}`;
   const who = t.done ? adminOf(t.done.created_by) : null;
   return `
-    <li class="task ${t.done ? 'done' : ''}" style="--c:${t.acc.color}">
+    <li class="task ${t.done ? 'done' : ''}" style="--c:var(--acc-${t.acc.key})">
       <div class="tx-main">
         <span class="task-name">${t.acc.name}</span>
         <button type="button" class="task-amt num" data-copy="${t.amount}" aria-label="${fmt(t.amount)} хуулах">${fmt(t.amount)}${icon('copy')}</button>
-        ${t.done ? `<span class="tx-sub">${esc(who.name)} · ${fmtTime(t.done.created_at)}</span>`
+        ${t.done ? `<span class="tx-sub">Байршуулсан · ${esc(who.name)} · ${fmtTime(t.done.created_at)}</span>`
           : t.partial ? `<span class="tx-sub">${fmt(t.partial)} аль хэдийн байршсан</span>` : ''}
       </div>
       ${t.done
-        ? `<button type="button" class="task-btn on" data-undone="${key}" aria-label="${esc(t.acc.name)}: байршуулсныг буцаах">${icon('check')}</button>`
-        : `<button type="button" class="task-btn" data-done="${key}" ${S.busy.has(key) || S.busy.has(`${r.id}:*`) ? 'disabled' : ''}>Байршуулсан</button>`}
+        ? `<button type="button" class="task-check on" data-undone="${key}" aria-label="${esc(t.acc.name)}: байршуулсныг буцаах">${icon('check')}</button>`
+        : `<button type="button" class="task-check" data-done="${key}" aria-label="${esc(t.acc.name)}: байршуулсан гэж тэмдэглэх" ${S.busy.has(key) || S.busy.has(`${r.id}:*`) ? 'disabled' : ''}>${icon('check')}</button>`}
     </li>`;
 }
 
@@ -1346,11 +1410,12 @@ async function markDone(incomeId, account) {
   try {
     const rows = await S.store.markDone(income, items);
     S.transfers.push(...rows);
+    // Цонхон дотор тэмдэг нь өөрөө харагдана. Энэ орлого дуусахад л хаагаад баяр хүргэнэ.
     const left = incomeTasks(income).filter((t) => !t.done).length;
-    const a = accountOf(items[0].account);
-    toast(!left ? '🎉 Энэ орлогын хуваарилалт бүрэн байршлаа!'
-      : items.length === 1 ? `✅ ${a.emoji} ${a.name} ${fmt(items[0].amount)} байршлаа` : `✅ ${items.length} данс байршлаа`,
-    { undo: () => undoDone(incomeId, rows) });
+    if (!left) {
+      $('#task-sheet').close();
+      toast('🎉 Энэ орлого бүрэн байршлаа!', { undo: () => undoDone(incomeId, rows) });
+    }
     if (!left && !reducedMotion) confetti();
     scheduleReload(800);
   } catch (err) {
@@ -1374,7 +1439,7 @@ async function undoDone(incomeId, rows) {
     S.transfers = S.transfers.filter((t) => !ids.has(t.id));
     renderTasks();
     refreshTicker();
-    toast('↩️ Буцаалаа');
+    if (!$('#task-sheet').open) toast('↩️ Буцаалаа');
     scheduleReload();
   } catch (err) {
     toast(`⚠️ Буцааж чадсангүй: ${err.message}`, { kind: 'err' });
@@ -1382,26 +1447,27 @@ async function undoDone(incomeId, rows) {
 }
 
 // Банкны апп руу хуулж тавихад: зөвхөн цифр
-async function copyAmount(n) {
+async function copyAmount(btn) {
+  const n = Number(btn.dataset.copy);
   try {
     await navigator.clipboard.writeText(String(n));
-    toast(`📋 ${fmtNum(n)} хууллаа`, { ms: 1800 });
+    btn.innerHTML = `${fmt(n)}${icon('check')}<small>хууллаа</small>`;
+    setTimeout(() => { if (btn.isConnected) btn.innerHTML = `${fmt(n)}${icon('copy')}`; }, 1600);
   } catch { /* clipboard зөвшөөрөлгүй */ }
 }
 
 function goTasks() {
   setView('home', false);
-  const el = $('#tasks');
-  if (el.hidden) return;
-  if (S.fresh) { S.taskOpen[S.fresh] = true; renderTasks(); }
-  el.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'start' });
+  const g = taskGroups().find((x) => x.r.id === S.fresh) || taskGroups()[0];
+  if (g) openTaskSheet(g.r.id);
 }
 
 function renderCoins() {
+  if (S.view !== 'ach' || noTransactions()) return; // нуугдсан үед 3D эхлүүлэхгүй
   const host = $('#coins');
   if (!S.coins) {
     S.coins = createCoins3D(host, { reducedMotion }) || 'none';
-    if (S.coins === 'none') host.innerHTML = '<div class="coins-fallback">🪙 3D харагдац энэ төхөөрөмж дээр ажиллахгүй байна.<br>Дансны дүнг дээрх самбараас харна уу.</div>';
+    if (S.coins === 'none') host.innerHTML = '<div class="coins-fallback">🪙 3D харагдац энэ төхөөрөмж дээр ажиллахгүй байна.<br>Дансны дүнг Нүүр хуудаснаас харна уу.</div>';
   }
   $$('#coin-mode button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.coinMode === S.coinMode)));
   if (S.coins === 'none') return;
@@ -1422,21 +1488,20 @@ function dayName(d, brief = false) {
   if (brief) return `${+d.slice(5, 7)}/${+d.slice(8, 10)}`;
   return `${+d.slice(5, 7)}-р сарын ${+d.slice(8, 10)}, ${WEEKDAYS[new Date(`${d}T12:00`).getDay()]}`;
 }
-/** Гүйлгээг өдрөөр нь бүлэглэнэ */
-const byDay = (kind, rows) => [...new Set(rows.map((r) => r.date))]
-  .map((d) => `<h3 class="day">${dayName(d)}</h3><ul class="list">${rows.filter((r) => r.date === d).map((r) => txRow(kind, r)).join('')}</ul>`).join('');
+/** [төрөл, мөр] хосуудыг өдрөөр нь бүлэглэнэ */
+const byDay = (items) => [...new Set(items.map(([, r]) => r.date))]
+  .map((d) => `<h3 class="day">${dayName(d)}</h3><ul class="list">${items.filter(([, r]) => r.date === d).map(([k, r]) => txRow(k, r)).join('')}</ul>`).join('');
 
-function filteredExpenses() {
-  return inMonth(S.expenses).filter((r) => S.filter === 'all' || r.created_by === S.filter);
-}
+const byWho = (rows) => inMonth(rows).filter((r) => S.filter === 'all' || r.created_by === S.filter);
 
 function filterBar() {
+  if (S.store.admins.length < 2) return '';
   const opts = [['all', 'Бүгд'], ...S.store.admins.map((a) => [a.user_id, `${av(a, 'xs')} ${esc(a.name)}`])];
   return `<div class="filter" role="group" aria-label="Хэн бүртгэсэн">${opts.map(([v, l]) => `<button type="button" data-filter="${v}" aria-pressed="${S.filter === v}">${l}</button>`).join('')}</div>`;
 }
 
 function renderBreakdown() {
-  const rows = filteredExpenses();
+  const rows = byWho(S.expenses);
   const total = rows.reduce((s, r) => s + r.amount, 0);
   const by = EXPENSE_CATEGORIES.map((c) => ({ ...c, sum: rows.filter((r) => r.category === c.key).reduce((s, r) => s + r.amount, 0) }))
     .filter((c) => c.sum > 0).sort((a, b) => b.sum - a.sum);
@@ -1448,14 +1513,15 @@ function renderBreakdown() {
   $('#breakdown').innerHTML = `
     <div class="card-head"><h2>Юунд зарцуулсан</h2><b class="num">${fmt(total)}</b></div>
     ${filterBar()}
-    ${by.length ? `<div class="cat-rows">${by.map((c) => `
+    ${by.length ? `<div class="cat-rows">${(S.allCats || by.length <= 4 ? by : by.slice(0, 3)).map((c) => `
       <div class="cat-row" style="${categoryStyle(c.key, theme)}">
-        <span class="e">${c.emoji}</span>
+        <span class="e" aria-hidden="true">${c.emoji}</span>
         <div>
-          <div class="top"><span class="name">${c.name} <span class="muted">${Math.round((c.sum / total) * 100)}%</span></span><span class="num">${fmt(c.sum)}</span></div>
+          <div class="top"><span class="name">${c.name}</span><span class="num">${fmt(c.sum)}</span></div>
           <div class="bar"><i style="width:${(c.sum / max) * 100}%"></i></div>
         </div>
       </div>`).join('')}</div>
+      ${by.length > 4 ? `<button type="button" class="linkish" data-all-cats aria-expanded="${S.allCats}">${S.allCats ? 'Хураах' : `Бусад ${by.length - 3} ангилал`}</button>` : ''}
       ${byAcc.length > 1 || byAcc[0]?.key !== 'household' ? `<div class="acc-split">${byAcc.map((a) => `
         <div class="between"><span>${a.from}</span><span class="num">${fmt(a.sum)}</span></div>`).join('')}</div>` : ''}`
     : '<p class="empty">Энэ сард зарлага алга</p>'}`;
@@ -1469,7 +1535,7 @@ function txRow(kind, r) {
   const acc = isExp ? expenseAccount(r) : 'household';
   const tag = to ? ACC[to].to : acc === 'household' ? '' : ACC[acc].from;
   const tint = isExp ? ` style="${categoryStyle(r.category, getTheme())}"` : '';
-  const sub = [r.note ? esc(c.name) : '', tag ? `<span class="acc-tag" style="--c:${ACC[to || acc].color}">${tag}</span>` : '', esc(a.name)].filter(Boolean).join(' · ');
+  const sub = [r.note ? esc(c.name) : '', tag ? `<span class="acc-tag" style="--c:var(--acc-${to || acc})">${tag}</span>` : '', esc(a.name)].filter(Boolean).join(' · ');
   return `
     <li class="tx${r.pending ? ' pending' : ''}"${tint}>
       <span class="tx-emoji${isExp ? ' cat-tint' : ''}" aria-hidden="true">${c.emoji}</span>
@@ -1482,45 +1548,32 @@ function txRow(kind, r) {
     </li>`;
 }
 
-function renderExpenses() {
-  const rows = filteredExpenses().sort(byNewest);
-  $('#expenses').innerHTML = `
-    <div class="card-head"><h2>Зарлага</h2><span class="hint">${rows.length} гүйлгээ</span></div>
-    ${rows.length ? byDay('expense', rows) : '<p class="empty">Бүртгэл алга</p>'}`;
-}
-
-function renderIncomes() {
-  const rows = inMonth(S.incomes).sort(byNewest);
-  const total = rows.reduce((s, r) => s + r.amount, 0);
-  $('#incomes').innerHTML = `
-    <div class="card-head"><h2>Орлого</h2><b class="num pos">${total ? fmtSigned(total, 'income') : fmt(0)}</b></div>
-    ${rows.length ? byDay('income', rows) : '<p class="empty">Энэ сард орлого бүртгэгдээгүй</p>'}`;
+function renderTxs() {
+  const items = [...byWho(S.expenses).map((r) => ['expense', r]), ...byWho(S.incomes).map((r) => ['income', r])]
+    .sort(([, a], [, b]) => byNewest(a, b));
+  $('#txs').innerHTML = items.length ? byDay(items) : '<p class="empty">Энэ сард гүйлгээ алга</p>';
 }
 
 // ---------- Түүх ----------
+// Сар бүр хоёр багана: орлого, зарлага. Багана дарахад доор нь тэр сарын дүн гарна.
 function renderHistory() {
   const cur = currentMonth();
-  const rows = S.ledger.filter((r) => r.month <= cur || r.income || r.spent).slice().reverse();
-  const open = new Set($$('#history details[open]').map((d) => d.dataset.m));
-  const max = Math.max(1, ...rows.map((r) => Math.max(r.income, r.spent + r.fundSpent)));
-  $('#history').innerHTML = `
-    <div class="card-head"><h2>Сар бүрээр</h2></div>
-    ${rows.length ? `<div class="hist">${rows.map((r) => {
-      const out = r.spent + r.fundSpent;
-      return `
-      <details data-m="${r.month}" ${open.has(r.month) ? 'open' : ''}>
-        <summary>
-          <span class="h-top"><b>${monthLabel(r.month, r.month.slice(0, 4) !== cur.slice(0, 4))}</b>${icon('down', 'chev')}</span>
-          <span class="h-line"><span>Орлого</span><i class="h-bar in" style="--w:${(r.income / max) * 100}%"></i><b class="num">${fmt(r.income)}</b></span>
-          <span class="h-line"><span>Зарлага</span><i class="h-bar out" style="--w:${(out / max) * 100}%"></i><b class="num">${fmt(out)}</b></span>
-        </summary>
-        <ul class="kv">
-          ${ACCOUNTS.map((a) => `<li><span>${a.to} хуваарилсан</span><b class="num">${fmt(r.alloc[a.key])}</b></li>`).join('')}
-          ${r.fundSpent ? `<li><span>Хуримтлалаас гаргасан</span><b class="num">${fmt(r.fundSpent)}</b></li>` : ''}
-          <li><span>Сарын эцэст өрхөд үлдсэн</span><b class="num ${r.householdLeft < 0 ? 'neg' : 'pos'}">${fmt(r.householdLeft)}</b></li>
-        </ul>
-      </details>`;
-    }).join('')}</div>` : '<p class="empty">Түүх хоосон байна</p>'}`;
+  const rows = S.ledger.filter((r) => r.month <= cur || r.income || r.spent);
+  const out = (r) => r.spent + r.fundSpent;
+  const max = Math.max(1, ...rows.map((r) => Math.max(r.income, out(r))));
+  $('#history').innerHTML = rows.length ? `
+    <div class="legend" aria-hidden="true"><span style="--c:var(--ok)">Орлого</span><span style="--c:var(--gold-fill)">Зарлага</span></div>
+    <div class="months" role="group" aria-label="Сар сонгох">${rows.map((r) => `
+      <button type="button" data-month="${r.month}" aria-pressed="${r.month === S.month}" aria-label="${monthLabel(r.month)}: орлого ${fmt(r.income)}, зарлага ${fmt(out(r))}">
+        <span class="cols"><i class="in" style="--h:${r.income / max}"></i><i class="out" style="--h:${out(r) / max}"></i></span>${+r.month.slice(5)}
+      </button>`).join('')}</div>` : '<p class="empty">Түүх хоосон байна</p>';
+  showPickedMonth();
+}
+
+function showPickedMonth() {
+  const box = $('#history .months');
+  const on = box?.querySelector('[aria-pressed="true"]');
+  if (on) box.scrollLeft = on.offsetLeft - box.clientWidth + on.offsetWidth * 2;
 }
 
 function fmtTime(iso) {
@@ -1535,8 +1588,8 @@ function fmtTime(iso) {
 
 function renderAudit() {
   const rows = S.audit.slice(0, S.auditLimit);
-  $('#audit').innerHTML = `
-    <div class="card-head"><h2>Хэн юу хийсэн</h2></div>
+  const open = $('#audit details')?.open ? 'open' : '';
+  $('#audit').innerHTML = `<details ${open}><summary>Хэн юу хийсэн</summary>
     ${rows.length ? `<ul class="list">${rows.map((l) => {
       const a = adminOf(l.user_id);
       return `
@@ -1549,7 +1602,7 @@ function renderAudit() {
         </li>`;
     }).join('')}</ul>
     ${S.audit.length > S.auditLimit ? '<button type="button" class="btn block" id="audit-more" style="margin-top:8px">Цааш харах</button>' : ''}`
-    : '<p class="empty">Одоогоор үйлдэл алга</p>'}`;
+    : '<p class="empty">Одоогоор үйлдэл алга</p>'}</details>`;
 }
 
 // ---------- Бидний амжилтууд ----------
@@ -1590,11 +1643,18 @@ const sortAch = (list) => [...list].sort((x, y) => y.date.localeCompare(x.date) 
 
 function achCard(r, hero) {
   const a = adminOf(r.created_by);
+  if (!hero && !r.image_url) {
+    return `
+    <button type="button" class="ach-row" data-ach-open="${r.id}">
+      <span class="tx-emoji" aria-hidden="true">${esc(r.emoji)}</span>
+      <span class="tx-main"><b class="tx-title">${esc(r.title)}</b><small class="tx-sub">${longDate(r.date)} · ${esc(a.name)}</small></span>
+    </button>`;
+  }
   return `
     <button type="button" class="ach ${hero ? 'hero' : ''} ${r.image_url ? '' : 'no-img'}" data-ach-open="${r.id}" aria-label="${esc(r.title)}">
       ${r.image_url
         ? `<img src="${esc(hero ? r.image_url : (r.thumb_url || r.image_url))}" alt="" loading="lazy">`
-        : `<span class="ach-big" aria-hidden="true">${esc(r.emoji)}</span>`}
+        : `<svg class="hills" viewBox="0 0 390 200" preserveAspectRatio="none" aria-hidden="true"><path class="hill-back" d="M0 86C34 64 66 34 100 38C138 42 156 22 194 8C236-7 262 38 300 34C338 30 362 46 390 32V200H0Z"/><path class="hill-mid" d="M0 112C58 80 108 100 160 88C222 74 262 102 312 88C346 79 370 86 390 96V200H0Z"/></svg><span class="ach-big" aria-hidden="true">${esc(r.emoji)}</span>`}
       ${r.image_url ? `<span class="ach-emoji" aria-hidden="true">${esc(r.emoji)}</span>` : ''}
       <span class="ach-body">
         <span class="ach-title">${esc(r.title)}</span>
@@ -1606,28 +1666,20 @@ function achCard(r, hero) {
 function renderAchievements() {
   const st = achStats();
   const list = sortAch(S.achievements);
-  const tile = (e, v, label) => `<div class="stat ${v ? '' : 'off'}"><span>${e}</span><b class="num">${v}</b><small>${label}</small></div>`;
+  const tile = (e, v, label) => `<div class="stat ${v ? '' : 'off'}"><b class="num"><span aria-hidden="true">${e}</span> ${v}</b><small>${label}</small></div>`;
+  const share = st.next ? pct(st.saved, st.next) : 100;
   $('#achievements').innerHTML = `
-    <div class="ach-head">
-      <div class="ach-head-text">
-        <h2>Бидний амжилтууд</h2>
-        <small>${list.length ? `${list.length} дурсамж хадгалагдсан` : 'Хамтдаа бүтээсэн мөчүүд'}</small>
-      </div>
-      <button type="button" class="ach-add" data-ach-add aria-label="Амжилт нэмэх">${icon('plus')}<span class="lbl">Нэмэх</span></button>
-    </div>
-
-    <div class="stats">
-      ${tile('🏆', st.goal, 'зорилт биелсэн сар')}
-      ${tile('🔥', st.streak, 'сар дараалсан')}
-      ${tile('🎉', st.excess, 'илүүдэлтэй сар')}
-      ${tile('🌿', st.clean, 'хэмнэсэн сар')}
-    </div>
     ${st.next ? `
       <div class="milestone">
-        <div class="ms-row"><span>Хуримтлал</span><b class="num">${fmt(st.saved)}</b></div>
-        <div class="bar"><i style="width:${pct(st.saved, st.next)}%"></i></div>
-        <small>${fmt(st.next)} хүртэл ${fmt(st.next - st.saved)} үлдлээ</small>
+        <div class="card-head"><h2>${fmtShort(st.next)} хүртэл</h2><b class="num gold">${Math.floor(share)}%</b></div>
+        <div class="bar"><i style="width:${share}%"></i></div>
+        <small>${fmt(st.saved)} хуримтлуулсан, ${fmt(st.next - st.saved)} үлдлээ</small>
       </div>` : ''}
+    <div class="stats">
+      ${tile('🔥', st.streak, 'сар дараалан')}
+      ${tile('🏆', st.goal, 'зорилт биелсэн')}
+      ${tile('🌿', st.clean, 'хэмнэсэн сар')}
+    </div>
 
     ${S.achievementsMissing ? '<p class="note">⚠️ Зураг нэмэх одоогоор боломжгүй.</p>' : ''}
     ${list.length
@@ -1844,6 +1896,7 @@ async function renderNotif() {
   if (!box) return;
   const st = S.store.mode === 'demo' ? 'demo' : await pushState();
   const [label, note] = st === 'demo' ? ['Мэдэгдэл унтраалттай', 'Энэ горимд мэдэгдэл ирэхгүй.'] : NOTIF_TEXT[st];
+  $('#sum-notif').textContent = label.replace(EMOJI_HEAD, '');
   box.innerHTML = `
     <div class="notif-row"><b>${label}</b></div>
     <p class="note">${note}</p>
@@ -1882,6 +1935,7 @@ function renderMusic() {
 
   const box = $('#music-card');
   if (!box || !S.me) return;
+  $('#sum-music').textContent = !on ? 'Унтраалттай' : musicMoodPref() === 'auto' ? 'Цагаар солигдоно' : MOODS.find((m) => m.key === musicMoodPref())?.name || '';
   const vol = Math.round(musicVolume() * 100);
   // Гулсуулж/бичиж байх үед дахин зурахгүй (хуруу, бичвэр алдагдана)
   if (box.contains(document.activeElement) && ['range', 'url'].includes(document.activeElement.type)) return;
@@ -2061,29 +2115,23 @@ function renderMore() {
   const demo = S.store.mode === 'demo';
   const dataCard = $('#data-card');
   if (dataCard) dataCard.innerHTML = renderDataSettings({ demo });
+  const names = (S.store.admins || []).map((a) => a.name).filter(Boolean).join(', ');
+  $('#me-av').innerHTML = av(S.me, 'xl');
+  $('#me-name').textContent = S.me.name;
+  $('#me-sub').textContent = [S.store.household?.name, names].filter(Boolean).join(' · ');
   $('#profile').innerHTML = `
-    <div class="profile">
-      <label class="avatar-pick" title="Зураг солих">
-        <input type="file" id="avatar-file" accept="image/*" hidden>
-        ${av(S.me, 'xl')}
-        <span class="avatar-cam" aria-hidden="true">${icon('camera')}</span>
-      </label>
-      <div style="min-width:0">
-        <b class="profile-name">${esc(S.me.name)}</b>
-        <div class="muted" style="font-size:13px">${esc(S.store.household?.name || '')}${S.me.role === 'owner' ? ' · эзэн' : S.me.role === 'admin' ? ' · админ' : ''}</div>
-      </div>
-    </div>
+    <input type="file" id="avatar-file" accept="image/*" hidden>
     <div class="btn-row">
-      <label class="btn" for="avatar-file" style="flex:1">Зураг солих</label>
+      <label class="btn" for="avatar-file">${icon('camera')} Зураг солих</label>
       ${S.me.avatar_url ? '<button type="button" class="btn" id="avatar-remove">Арилгах</button>' : ''}
-    </div>
-    ${demo ? '' : `<div class="invite-box">
-      <h3>Гэр бүлийн хүн урих</h3>
-      <p class="note">Код үүсгээд явуулна. Тэр хүн бүртгүүлээд кодоо оруулна. 7 хоног, нэг удаа хүчинтэй.</p>
-      ${S.inviteCode ? `<p class="invite-code" id="invite-code">${esc(S.inviteCode)}</p><button type="button" class="btn primary block" id="invite-copy">Код хуулах</button>` : ''}
-      <button type="button" class="btn block" id="invite-create">${S.inviteCode ? 'Шинэ код үүсгэх' : 'Урилгын код үүсгэх'}</button>
-    </div>`}
-    <button type="button" class="linkish" id="logout">${icon('logout')} Гарах</button>`;
+      <button type="button" class="btn" id="logout">${icon('logout')} Гарах</button>
+    </div>`;
+  $('#invite').hidden = demo;
+  $('#invite').innerHTML = S.inviteCode ? `
+    <p class="note">Энэ кодыг явуулна. Тэр хүн бүртгүүлээд кодоо оруулна. 7 хоног, нэг удаа хүчинтэй.</p>
+    <p class="invite-code" id="invite-code">${esc(S.inviteCode)}</p>
+    <div class="btn-row"><button type="button" class="btn primary" id="invite-copy">Код хуулах</button><button type="button" class="btn" id="invite-create">Шинэ код</button></div>`
+    : '<button type="button" class="btn block" id="invite-create">Гэр бүлийн хүн урих</button>';
 
   renderNotif();
   renderMusic();
@@ -2091,6 +2139,7 @@ function renderMore() {
 
   const goal = goalTarget();
   const manage = canManageHousehold();
+  $('#sum-rules').textContent = `${ACCOUNTS.map((a) => a.pct).join(' / ')} · зорилт ${goalShort()}`;
   $('#rules').innerHTML = `
     <form id="goal-form" class="goal-form">
       <label for="goal-target">Сарын орлогын зорилт</label>
@@ -2098,7 +2147,7 @@ function renderMore() {
       ${manage ? '<button type="submit" class="btn">Хадгалах</button>' : '<p class="note">Өрхийн эзэн эсвэл админ өөрчилнө.</p>'}
     </form>
     <h3>${esc(goalShort())} хүртэлх орлогыг ингэж хуваана</h3>
-    <ul class="rule-list">${ACCOUNTS.map((a) => `<li style="--c:${a.color}"><span>${a.name}</span><b>${a.pct}%</b><span class="num muted">${fmt((goal * a.pct) / 100)}</span></li>`).join('')}</ul>
+    <ul class="rule-list">${ACCOUNTS.map((a) => `<li style="--c:var(--acc-${a.key})"><span>${a.name}</span><b>${a.pct}%</b><span class="num muted">${fmt((goal * a.pct) / 100)}</span></li>`).join('')}</ul>
     <details>
       <summary>Яаж тооцдог вэ</summary>
       <p class="note"><b>Зорилтоос илүү орлого:</b> илүү хэсэг нь Зорилтот, Эрсдэлийн санд тэнцүү хуваагдана.</p>
@@ -2109,6 +2158,12 @@ function renderMore() {
 
   $$('#theme-seg button').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.themeSet === getTheme())));
   renderBackdropPick();
+  renderLookSummary();
+}
+
+function renderLookSummary() {
+  const theme = $(`#theme-seg [data-theme-set="${getTheme()}"]`)?.textContent.trim();
+  $('#sum-look').textContent = `${theme} · ${BACKDROPS.find((b) => b.key === backdropPref()).name}`;
 }
 
 function renderBackdropPick() {
@@ -2236,14 +2291,9 @@ function teamLabel() {
   return `${names.slice(0, -1).join(', ')} ба ${names.at(-1)}`;
 }
 
-function chatHead() {
+function chatTitle() {
   const others = (S.store.admins || []).filter((a) => a.user_id !== S.me?.user_id);
-  if (others.length === 1) {
-    return `${av(others[0], 'md')}<div><h2>${esc(others[0].name)}</h2><p class="hint">Бичмэгц шууд харагдана</p></div>`;
-  }
-  const title = S.store.household?.name || 'Чат';
-  const hint = others.length ? `${others.length + 1} гишүүн · шууд харагдана` : 'Өрхийн чат';
-  return `<div><h2>${esc(title)}</h2><p class="hint">${hint}</p></div>`;
+  return others.length === 1 ? others[0].name : S.store.household?.name || 'Чат';
 }
 
 function renderChatBadge() {
@@ -2258,7 +2308,7 @@ function renderChatBadge() {
 function renderChat({ scroll = 'keep' } = {}) {
   const log = $('#chat-log');
   if (!log) return;
-  $('#chat-head').innerHTML = chatHead();
+  renderTitle();
 
   const missing = !!S.messagesMissing;
   $('#chat-form').hidden = missing;
@@ -2411,8 +2461,10 @@ function wireChat() {
 // ============================================================
 // Мэдэгдэл
 // ============================================================
+const toastBox = $('#toasts');
 function toast(msg, { undo, kind = '', ms } = {}) {
-  const box = $('#toasts');
+  const box = toastBox;
+  (document.querySelector('dialog[open]') || document.body).appendChild(box); // нээлттэй цонхны ард нуугдахгүй
   const dur = ms ?? (undo ? 5000 : 3000);
   const el = document.createElement('div');
   el.className = `toast ${kind}`;
@@ -2434,20 +2486,28 @@ function toast(msg, { undo, kind = '', ms } = {}) {
 // ============================================================
 const VIEWS = ['home', 'tx', 'ach', 'history', 'more', 'chat'];
 
+const TITLES = { tx: 'Гүйлгээ', history: 'Гүйлгээ', ach: 'Бидний амжилт', more: 'Бусад' };
+function renderTitle() {
+  $('#top-title').textContent = S.view === 'chat' ? chatTitle() : TITLES[S.view] || '';
+}
+
 function setView(v, scroll = true) {
   if (!VIEWS.includes(v)) v = 'home';
   if (S.view === 'chat' && v !== 'chat') flushChatRead();
   S.view = v;
   document.body.dataset.view = v;
   $$('.view').forEach((el) => el.classList.toggle('active', el.dataset.view === v));
-  $$('.tabbar button').forEach((b) => (b.dataset.go === v ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
+  $$('.tabbar button').forEach((b) => (b.dataset.go === (v === 'history' ? 'tx' : v) ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
   if (location.hash.slice(1) !== v) history.replaceState(null, '', v === 'home' ? location.pathname + location.search : `#${v}`);
   if (v === 'chat') {
     renderChat({ scroll: 'open' });
     if (S.ready) markChatRead();
   }
+  renderTitle();
+  syncEntry();
+  if (v === 'ach') renderCoins();
+  if (v === 'history') showPickedMonth();
   pinChat();
-  fabHiddenByScroll = false;
   ensureMusic();
   if (scroll && v !== 'chat') scrollTo({ top: 0, behavior: reducedMotion ? 'auto' : 'smooth' });
   updateFab();
@@ -2467,48 +2527,8 @@ function pinChat() {
   app.style.transform = vv.offsetTop ? `translateY(${vv.offsetTop}px)` : '';
 }
 
-let fabHiddenByScroll = false;
-
-// FAB-ын байр (transform-оос үл хамаарна) дээр товч, оролт байвал нууна.
-function fabOverlapsControl() {
-  const fab = $('#fab');
-  if (!fab) return false;
-  const cs = getComputedStyle(fab);
-  const width = parseFloat(cs.width) || 60;
-  const height = parseFloat(cs.height) || 60;
-  const right = parseFloat(cs.right) || 16;
-  const bottom = parseFloat(cs.bottom) || 82;
-  const left = innerWidth - right - width;
-  const top = innerHeight - bottom - height;
-  const prev = fab.style.pointerEvents;
-  fab.style.pointerEvents = 'none';
-  const spots = [[0.5, 0.28], [0.22, 0.55], [0.78, 0.55], [0.5, 0.82]];
-  let hit = false;
-  for (const [px, py] of spots) {
-    const el = document.elementFromPoint(left + width * px, top + height * py);
-    if (el?.closest('button, a, input, select, textarea, label, summary, .log, .hist li, .card-head, .between, .cat-row, .task, .tgroup')) { hit = true; break; }
-  }
-  fab.style.pointerEvents = prev;
-  return hit;
-}
-
 function updateFab() {
-  const fab = $('#fab');
-  if (!fab) return;
-  // Inline bottom-ыг цэвэрлэж, media query-ийн анхны байрыг (утас 82px, өргөн дэлгэц 28px) уншина.
-  fab.style.bottom = '';
-  const base = parseFloat(getComputedStyle(fab).bottom) || 82;
-  const decision = resolveFab({
-    view: S.view,
-    sheetOpen: !!$('#tx-sheet')?.open,
-    hiddenByScroll: fabHiddenByScroll,
-    overlapsAt(lift) {
-      fab.style.bottom = lift ? `${base + lift}px` : '';
-      return fabOverlapsControl();
-    },
-  });
-  fab.classList.toggle('hide', decision.hidden);
-  fab.style.bottom = decision.hidden || !decision.lift ? '' : `${base + decision.lift}px`;
+  $('#fab').classList.toggle('hide', fabHidden({ view: S.view, sheetOpen: $('#tx-sheet').open }));
 }
 
 // Нэг маягт: нүүр дээр шууд, бусад цонхноос + дарахад доод цонхонд.
@@ -2520,6 +2540,7 @@ function placeQuick(where) {
   const target = where === 'sheet' ? slot : home;
   if (form.parentElement !== target) target.appendChild(form);
   home.hidden = where === 'sheet';
+  syncEntry();
 }
 
 function openTxSheet() {
@@ -2543,21 +2564,12 @@ function closeTxSheet() {
 }
 
 function wireGlobal() {
-  $$('.tabbar button').forEach((b) => b.addEventListener('click', () => setView(b.dataset.go)));
+  $$('[data-go]').forEach((b) => b.addEventListener('click', () => setView(b.dataset.go)));
+  const taskSheet = $('#task-sheet');
+  taskSheet.addEventListener('click', (e) => { if (e.target === taskSheet || e.target.closest('[data-close]')) taskSheet.close(); });
   wireChat();
   addEventListener('hashchange', () => setView(location.hash.slice(1) || 'home', false));
   $('#fab').addEventListener('click', openTxSheet);
-  addEventListener('resize', () => updateFab(), { passive: true });
-  let lastScrollY = 0;
-  addEventListener('scroll', () => {
-    const y = window.scrollY;
-    const dy = y - lastScrollY;
-    if (y < 24) fabHiddenByScroll = false;
-    else if (dy > 8) fabHiddenByScroll = true;
-    else if (dy < -8) fabHiddenByScroll = false;
-    lastScrollY = y;
-    updateFab();
-  }, { passive: true });
   $('#who').addEventListener('click', () => setView('more'));
   $('#music-btn').addEventListener('click', playNext);
   // Өөрийн YouTube холбоос: буруу бол анхааруулна
@@ -2573,11 +2585,12 @@ function wireGlobal() {
   document.addEventListener('input', (e) => { if (e.target.id === 'music-vol') setMusicVolume(e.target.value / 100); });
   $('#brand').addEventListener('click', (e) => { e.preventDefault(); setView('home'); });
 
-  $('#month-select').addEventListener('change', (e) => { S.month = e.target.value; recompute(); renderAll(); });
+  const pickMonth = (m) => { S.month = m; recompute(); renderAll(); };
+  $('#month-select').addEventListener('change', (e) => pickMonth(e.target.value));
   const step = (dir) => {
     const opts = monthOptions();
     const i = opts.indexOf(S.month) - dir; // жагсаалт шинээс хуучин руу
-    if (opts[i]) { S.month = opts[i]; recompute(); renderAll(); }
+    if (opts[i]) pickMonth(opts[i]);
   };
   $('#month-prev').addEventListener('click', () => step(-1));
   $('#month-next').addEventListener('click', () => step(1));
@@ -2588,21 +2601,20 @@ function wireGlobal() {
     renderAll();
   }));
 
-  // Нээж хаасан даалгаврыг дахин зурахад хэвээр үлдээнэ (toggle нь bubble хийдэггүй)
-  document.addEventListener('click', (e) => {
-    const g = e.target.closest('.tgroup > summary')?.parentElement;
-    if (g) S.taskOpen[g.dataset.income] = !g.open;
-  });
-
   // Устгах, шүүх, жишээ өгөгдөл — event delegation
   document.addEventListener('click', async (e) => {
     const f = e.target.closest('[data-filter]');
-    if (f) { S.filter = f.dataset.filter; renderBreakdown(); renderExpenses(); return; }
+    if (f) { S.filter = f.dataset.filter; renderBreakdown(); renderTxs(); return; }
+    if (e.target.closest('[data-all-cats]')) { S.allCats = !S.allCats; renderBreakdown(); return; }
 
     const d = e.target.closest('[data-del]');
     if (d) return armThen(d, 'Устгах уу?', () => deleteRow(...d.dataset.del.split(':')));
 
 
+    const mb = e.target.closest('[data-month]');
+    if (mb) { pickMonth(mb.dataset.month); $(`[data-month="${mb.dataset.month}"]`)?.focus({ preventScroll: true }); return; }
+    const ot = e.target.closest('[data-open-tasks]');
+    if (ot) return openTaskSheet(ot.dataset.openTasks);
     const dn = e.target.closest('[data-done]');
     if (dn) return markDone(...dn.dataset.done.split(':'));
     const da = e.target.closest('[data-done-all]');
@@ -2610,7 +2622,7 @@ function wireGlobal() {
     const ud = e.target.closest('[data-undone]');
     if (ud) return armThen(ud, 'Буцаах уу?', () => undoDone(...ud.dataset.undone.split(':')));
     const cp = e.target.closest('[data-copy]');
-    if (cp) return copyAmount(Number(cp.dataset.copy));
+    if (cp) return copyAmount(cp);
 
     if (e.target.closest('[data-first-income]')) { $('#quick [data-kind="income"]').click(); $('#amount').focus(); return; }
     if (e.target.closest('[data-ach-add]')) return openAchSheet();
@@ -2623,7 +2635,7 @@ function wireGlobal() {
     if (e.target.closest('#music-toggle')) return setMusicOn(!musicOn());
     if (e.target.closest('#music-next')) return playNext();
     const bd = e.target.closest('[data-bg-pick]');
-    if (bd) { setBackdrop(bd.dataset.bgPick); renderBackdropPick(); return; }
+    if (bd) { setBackdrop(bd.dataset.bgPick); syncThemeColor(); renderBackdropPick(); renderLookSummary(); return; }
     if (e.target.closest('[data-motion-toggle]')) {
       setMotionEnabled(motionPrefOff());
       renderMotionToggle();
@@ -2894,6 +2906,12 @@ function setTheme(t) {
 
 function applyTheme(t) {
   document.documentElement.dataset.theme = t;
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', THEME_COLOR[t]);
+  syncThemeColor();
   refreshBackdrop();
+}
+
+/** Утасны дээд мөр толгойн тэнгэртэй нэг өнгөтэй байна */
+function syncThemeColor() {
+  const top = getComputedStyle(document.documentElement).getPropertyValue('--sky-a').trim();
+  if (top) document.querySelector('meta[name="theme-color"]')?.setAttribute('content', top);
 }
