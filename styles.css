@@ -723,7 +723,7 @@ body:not([data-view="home"]) .sky { padding-bottom: 34px; }
 .entry-top .icon-btn { margin-right: -10px; }
 body.entry .sky { padding-bottom: 34px; }
 body.entry .entry-top { display: flex; }
-body.entry :is(.topbar, #overview, #tasks, #home-empty, .coins-card) { display: none; }
+body.entry :is(.topbar, #overview, .ticker-wrap, #tasks, #home-empty, .coins-card) { display: none; }
 body.entry main { padding-bottom: calc(20px + env(safe-area-inset-bottom)); }
 body.entry .tabbar { transform: translateY(130%); }
 body.entry .save { position: sticky; bottom: calc(12px + env(safe-area-inset-bottom)); z-index: 1; box-shadow: 0 0 0 12px var(--bg); }
@@ -841,6 +841,9 @@ body.entry .preview:not(.bad, .warn, .tell) { display: none; }
 /* ---------- Урам, хоосон үе, 3D ---------- */
 .ticker-wrap { display: flex; align-items: center; gap: 4px; } .ticker-wrap.dismissed { display: none; }
 .ticker { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; min-height: 48px; text-align: left; font-size: 15px; font-weight: 500; line-height: 1.4; color: var(--text); }
+/* Өндөр нь тогтмол: үг солигдоход доорх маягт хөдлөхгүй */
+.ticker-wrap { margin: -16px 0 -12px; } .ticker { height: 48px; }
+.t-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; animation: fade-in .4s ease; }
 .t-emoji { font-size: 22px; } .t-prog { display: none; }
 .ticker-x { width: 44px; height: 44px; display: grid; place-items: center; margin-right: -12px; color: var(--muted); } .ticker-x .i { width: 17px; height: 17px; }
 .home-empty-body { display: grid; justify-items: start; gap: 8px; } .home-empty-body b { font-size: 18px; } .home-empty-body p { margin: 0 0 6px; color: var(--muted); max-width: 34em; }

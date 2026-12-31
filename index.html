@@ -104,6 +104,11 @@
       <!-- Нүүр -->
       <section class="view" data-view="home">
         <p class="billing-note" id="billing-note" hidden></p>
+        <!-- Урмын үг: Нүүр нээхэд хамгийн түрүүнд, хайрцаггүй ганц мөр -->
+        <div class="ticker-wrap" id="ticker-wrap">
+          <button type="button" id="ticker" class="ticker" aria-live="polite" title="Дараагийн мессеж"></button>
+          <button type="button" id="ticker-close" class="ticker-x" aria-label="Мэдэгдлийг хаах"><i data-i="x"></i></button>
+        </div>
         <!-- Шууд нэмэх: + дарахгүй. Цонх нээгдэхэд энэ маягт тэнд очно. Дүн бичихэд бусад талбар гарна. -->
         <section class="quick-card" id="quick-home" aria-label="Гүйлгээ нэмэх">
           <form id="tx-form" novalidate>
@@ -151,10 +156,6 @@
       <!-- Амжилт -->
       <section class="view" data-view="ach">
         <section class="card span-all" id="achievements" aria-label="Бидний амжилтууд"></section>
-        <div class="ticker-wrap" id="ticker-wrap">
-          <button type="button" id="ticker" class="ticker" aria-live="polite" title="Дараагийн мессеж"></button>
-          <button type="button" id="ticker-close" class="ticker-x" aria-label="Мэдэгдлийг хаах"><i data-i="x"></i></button>
-        </div>
       </section>
 
       <!-- Гүйлгээ: энэ сар -->

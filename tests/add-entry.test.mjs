@@ -164,6 +164,13 @@ test('income can go straight into one account instead of being split', async () 
     await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
     await page.goto(server.url, { waitUntil: 'domcontentloaded', timeout: 20000 });
     await page.waitForFunction(() => document.querySelector('#app') && !document.querySelector('#app').hidden && document.body.dataset.view === 'home', { timeout: 15000 });
+    const cheer = await page.evaluate(() => {
+      const box = document.querySelector('#ticker').getBoundingClientRect();
+      const form = document.querySelector('#quick-home').getBoundingClientRect();
+      return { text: document.querySelector('#ticker .t-text').textContent, bottom: box.bottom, height: box.height, form: form.top, screen: innerHeight };
+    });
+    assert.match(cheer.text, /мэнд|Сайн байна уу/, 'Home greets first');
+    assert.ok(cheer.height > 0 && cheer.bottom <= cheer.screen && cheer.bottom <= cheer.form + 1, `cheer line: ${JSON.stringify(cheer)}`);
 
     await page.click('#quick [data-kind="income"]');
     // Маягт бүтэн дэлгэц болно: "Хадгалах" дэлгэцэд багтаж, доод цэсний ард үлдэх ёсгүй
