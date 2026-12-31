@@ -62,6 +62,32 @@ export function applyIncomeTypes(rows = []) {
   }
 }
 
+// ---------- Өрхийн ерөнхий хуваарилалтын дүрэм ----------
+// households.alloc_rules: [{ from: '2027-01', household, goal, risk }] — тухайн сараас эхлэн хүчинтэй.
+// Дүрэм солиход өмнөх саруудын тооцоо хэвээр үлдэнэ. Хоосон бол анхны 60/20/20.
+export const DEFAULT_ALLOC = Object.fromEntries(ACCOUNTS.map((a) => [a.key, a.pct]));
+
+/** Зөв мөрүүдийг сараар нь эрэмбэлнэ, буруу мөрийг алгасна. */
+export function cleanRules(rows) {
+  return (Array.isArray(rows) ? rows : [])
+    .map((r) => ({ from: String(r?.from ?? ''), ...cleanAlloc(r) }))
+    .filter((r) => /^\d{4}-(0[1-9]|1[0-2])$/.test(r.from) && 'household' in r)
+    .sort((a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : 0));
+}
+
+/** Тухайн сард үйлчлэх хувь: { household, goal, risk } */
+export function ruleFor(month, rules) {
+  const hit = cleanRules(rules).filter((r) => r.from <= month).at(-1);
+  return hit ? { household: hit.household, goal: hit.goal, risk: hit.risk } : DEFAULT_ALLOC;
+}
+
+/** from сараас шинэ хувь мөрдөнө. Түүнээс хойшхи өмнөх төлөвлөгөөг орлоно, өнгөрсөн сард хүрэхгүй. */
+export function withRule(rules, from, alloc) {
+  const past = cleanRules(rules).filter((r) => r.from < from);
+  const now = ruleFor(from, past);
+  return ACCOUNTS.every((a) => now[a.key] === alloc[a.key]) ? past : [...past, { from, ...alloc }];
+}
+
 /** Орлогыг хувиар хуваана: доош тоймлоод үлдэгдлийг хамгийн их хувьтай дансанд. */
 export function splitByPct(amount, pctMap) {
   const total = Math.max(0, Math.trunc(Number(amount) || 0));
@@ -98,33 +124,26 @@ export const accountOf = (key) => ACCOUNTS.find((a) => a.key === accountKey(key)
 export const sourceOf = (key) => INCOME_SOURCES.find((c) => c.key === key) || INCOME_SOURCES.at(-1);
 
 /**
- * Сарын нийт орлогыг 3 дансанд хуваана (🏠 60 / 🎯 20 / 🛡️ 20).
+ * Сарын нийт орлогыг 3 дансанд хуваана. pct — тухайн сарын хувь (анхны утга 60 / 20 / 20).
  * target — тухайн өрхийн сарын зорилт. Өгөөгүй бол шинэ өрхийн анхны утга.
  * - Зорилт хүртэл: хувиар пропорциональ.
- * - Зорилтоос илүү: зорилтыг хувиар, илүүдлийг өрхөөс бусад 2 дансанд
- *   эзлэх хувиар нь (20:20 → 50% / 50%) нэмнэ.
- * - Бутархайн үлдэгдэл эрсдэлийн санд.
+ * - Зорилтоос илүү: илүүдлийг хуримтлалын 2 дансанд эзлэх хувиар нь (20:20 → 50% / 50%) нэмнэ.
+ *   Хуримтлалын хувь 0 бол илүүдэл өрхийн дансанд үлдэнэ.
+ * - Бутархайн үлдэгдэл эрсдэлийн санд; тэр 0% бол хамгийн их хувьтай дансанд.
  */
-export function allocate(total, target = TARGET) {
+export function allocate(total, target = TARGET, pct = DEFAULT_ALLOC) {
   total = Math.max(0, Math.trunc(Number(total) || 0));
   const cap = Math.max(0, Math.trunc(Number(target)));
   const goal = Number.isFinite(cap) ? cap : TARGET;
-  const out = {};
-  let excess = 0;
-
-  if (total <= goal) {
-    for (const a of ACCOUNTS) out[a.key] = Math.floor((total * a.pct) / 100);
-  } else {
-    excess = total - goal;
-    const shareSum = ACCOUNTS.filter((a) => SAVING_KEYS.includes(a.key)).reduce((s, a) => s + a.pct, 0);
-    for (const a of ACCOUNTS) {
-      out[a.key] = (goal * a.pct) / 100;
-      if (SAVING_KEYS.includes(a.key)) out[a.key] += Math.floor((excess * a.pct) / shareSum);
-    }
-  }
+  const base = Math.min(total, goal);
+  const excess = total - base;
+  const out = Object.fromEntries(ACCOUNTS.map((a) => [a.key, Math.floor((base * pct[a.key]) / 100)]));
+  const saving = SAVING_KEYS.reduce((s, k) => s + pct[k], 0);
+  if (excess && saving) for (const k of SAVING_KEYS) out[k] += Math.floor((excess * pct[k]) / saving);
 
   const used = ACCOUNTS.reduce((s, a) => s + out[a.key], 0);
-  out.risk += total - used;
+  const rest = pct.risk ? 'risk' : ACCOUNTS.reduce((b, a) => (pct[a.key] > pct[b.key] ? a : b)).key;
+  out[excess && !saving ? 'household' : rest] += total - used;
   return { ...out, total, excess };
 }
 
@@ -170,7 +189,7 @@ export function dailyAllowance(left, today) {
  * 🎯 Зорилтот, 🛡️ Эрсдэлийн сан сар бүр хуримтлагдана; тэдгээрээс гаргасан зарлага (account) тухайн дансаас хасагдана.
  * spent — зөвхөн өрхийн дансны зарлага, withdrawn — хуримтлалын данс бүрээс гаргасан зарлага.
  */
-export function buildLedger(incomes, expenses, { toMonth, target = TARGET } = {}) {
+export function buildLedger(incomes, expenses, { toMonth, target = TARGET, rules = [] } = {}) {
   const inc = incomes.filter((r) => !r.deleted);
   const exp = expenses.filter((r) => !r.deleted);
   const keys = [...inc, ...exp].map((r) => monthKey(r.date));
@@ -201,7 +220,7 @@ export function buildLedger(incomes, expenses, { toMonth, target = TARGET } = {}
     const income = incomeBy[month] || 0;
     const spent = spentBy[month] || 0;
     // Стандарт дүрмийн орлого (4 саяын зорилт) + өөрийн хувьтай орлого
-    const std = allocate(stdBy[month] || 0, target);
+    const std = allocate(stdBy[month] || 0, target, ruleFor(month, rules));
     const alloc = { ...std, total: income };
     if (customBy[month]) for (const a of ACCOUNTS) alloc[a.key] += customBy[month][a.key];
     const carryIn = carry;
@@ -269,9 +288,9 @@ export const MINUS = '−';
 export const fmtSigned = (n, kind) => `${kind === 'income' ? '+' : MINUS}${fmt(Math.abs(n))}`;
 
 /** Сарын орлого before → after болоход данс бүрт хэд нэмэгдсэн. */
-export function allocDelta(before, after, target = TARGET) {
-  const a = allocate(before, target);
-  const b = allocate(after, target);
+export function allocDelta(before, after, target = TARGET, pct = DEFAULT_ALLOC) {
+  const a = allocate(before, target, pct);
+  const b = allocate(after, target, pct);
   return Object.fromEntries(ACCOUNTS.map((x) => [x.key, b[x.key] - a[x.key]]));
 }
 
@@ -281,7 +300,7 @@ export function allocDelta(before, after, target = TARGET) {
  * Сарын нийлбэр нь buildLedger-ийн alloc-той яг тэнцэнэ.
  * Буцаах: { [income.id]: { household, goal, risk } }
  */
-export function incomeSplits(incomes, target = TARGET) {
+export function incomeSplits(incomes, target = TARGET, rules = []) {
   const rows = incomes.filter((r) => !r.deleted).sort((a, b) =>
     String(a.created_at ?? '').localeCompare(String(b.created_at ?? '')) || String(a.id).localeCompare(String(b.id)));
   const sumBy = {};
@@ -292,7 +311,7 @@ export function incomeSplits(incomes, target = TARGET) {
     const m = monthKey(r.date);
     const before = sumBy[m] || 0;
     sumBy[m] = before + Math.trunc(r.amount);
-    out[r.id] = allocDelta(before, sumBy[m], target);
+    out[r.id] = allocDelta(before, sumBy[m], target, ruleFor(m, rules));
   }
   return out;
 }

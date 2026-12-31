@@ -132,6 +132,15 @@
         <section class="card" id="home-empty" hidden></section>
         <!-- Дараагийн ганц алхам: орлогоо данс руугаа шилжүүлэх. Дарахад цонх нээгдэнэ. -->
         <section id="tasks" aria-label="Орлогоо данс руугаа шилжүүлэх" hidden></section>
+        <!-- Дансны зоосон овоо -->
+        <section class="card coins-card">
+          <div class="card-head"><h2>Дансны овоо</h2><span class="hint">чирж эргүүлнэ</span></div>
+          <div class="seg" id="coin-mode" role="group" aria-label="Овооны харагдац">
+            <button type="button" data-coin-mode="total">Нийт</button>
+            <button type="button" data-coin-mode="month">Энэ сард</button>
+          </div>
+          <div id="coins" class="coins"></div>
+        </section>
       </section>
 
       <!-- Амжилт -->
@@ -141,14 +150,6 @@
           <button type="button" id="ticker" class="ticker" aria-live="polite" title="Дараагийн мессеж"></button>
           <button type="button" id="ticker-close" class="ticker-x" aria-label="Мэдэгдлийг хаах"><i data-i="x"></i></button>
         </div>
-        <section class="card coins-card">
-          <div class="card-head"><h2>Дансны овоо</h2><span class="hint">чирж эргүүлнэ</span></div>
-          <div class="seg" id="coin-mode" role="group" aria-label="Овооны харагдац">
-            <button type="button" data-coin-mode="total">Нийт</button>
-            <button type="button" data-coin-mode="month">Энэ сард</button>
-          </div>
-          <div id="coins" class="coins"></div>
-        </section>
       </section>
 
       <!-- Гүйлгээ: энэ сар -->
@@ -273,6 +274,7 @@
           <h2 id="type-sheet-title">Орлогын төрөл</h2>
           <button type="button" class="icon-x" data-close aria-label="Хаах"><i data-i="x"></i></button>
         </div>
+        <p class="note" id="rule-lead" style="margin:0">Сарын орлого зорилт хүртэл ийм хувиар хуваагдана.</p>
         <input class="field" id="type-name" maxlength="40" autocomplete="off" aria-label="Нэр">
         <div class="emoji-pick" id="type-emojis" role="group" aria-label="Эможи"></div>
         <div class="seg" id="type-mode" role="group" aria-label="Хуваарилалт">
@@ -281,7 +283,11 @@
         </div>
         <div id="type-pcts" class="type-pcts"></div>
         <p id="type-example" class="note" style="margin:0"></p>
-        <p class="note" style="margin:0">Зөвхөн цаашид бүртгэх орлогод үйлчилнэ.</p>
+        <div class="seg" id="rule-when" role="group" aria-label="Хэзээнээс">
+          <button type="button" data-rule-when="now">Энэ сараас</button>
+          <button type="button" data-rule-when="next">Дараа сараас</button>
+        </div>
+        <p id="type-note" class="note" style="margin:0"></p>
         <button type="submit" id="type-save" class="save">Хадгалах</button>
       </form>
     </dialog>

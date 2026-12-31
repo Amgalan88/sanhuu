@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { allocate, allocDelta, incomeSplits, buildLedger, fmt, fmtShort, fmtSigned, parseAmount, monthRange, spendLevel, dailyAllowance,
+import { allocate, allocDelta, incomeSplits, buildLedger, fmt, fmtShort, fmtSigned, parseAmount, monthRange, spendLevel, dailyAllowance, ruleFor, withRule, cleanRules,
 } from '../js/finance.js';
 import * as fx from './fixture.mjs';
 import { describe as describeRow } from '../js/finance.js';
@@ -386,4 +386,46 @@ test('өдрийн зарцуулах дүн: өнөөдрийг оруулаа�
   assert.equal(dailyAllowance(29_000, '2028-02-10'), 1_400);      // өндөр жил: 20 өдөр
   assert.equal(dailyAllowance(0, '2026-12-22'), 0);
   assert.equal(dailyAllowance(-5_000, '2026-12-22'), 0);
+});
+
+const RULES = [{ from: '2026-11', household: 50, goal: 30, risk: 20 }];
+const inc = (id, date, amount, extra = {}) => ({ id, date, amount, source: 'salary', created_at: `${date}T00:00:00Z`, ...extra });
+
+test('хуваарилалтын дүрэм: солисон сараас хойш л үйлчилнэ, өмнөх сарууд хэвээр', () => {
+  const incomes = [inc('a', '2026-10-05', 1_000_000), inc('b', '2026-11-05', 1_000_000)];
+  const [oct, nov] = buildLedger(incomes, [], { target: 4_000_000, rules: RULES });
+  assert.deepEqual([oct.alloc.household, oct.alloc.goal, oct.alloc.risk], [600_000, 200_000, 200_000]);
+  assert.deepEqual([nov.alloc.household, nov.alloc.goal, nov.alloc.risk], [500_000, 300_000, 200_000]);
+  const splits = incomeSplits(incomes, 4_000_000, RULES);
+  assert.deepEqual(splits.a, { household: 600_000, goal: 200_000, risk: 200_000 });
+  assert.deepEqual(splits.b, { household: 500_000, goal: 300_000, risk: 200_000 });
+});
+
+test('хуваарилалтын дүрэм: ямар ч хувь, дүнд мөнгө алга болохгүй, даалгавар дэвтэртэй тэнцэнэ', () => {
+  for (const [household, goal, risk] of [[60, 20, 20], [100, 0, 0], [0, 100, 0], [70, 30, 0], [33, 33, 34], [0, 0, 100], [81, 0, 19]]) {
+    const rules = [{ from: '2026-01', household, goal, risk }];
+    for (const target of [4_000_000, 1_234_567]) {
+      const incomes = [inc('a', '2026-11-01', 999_999), inc('b', '2026-11-02', 3_333_331), inc('c', '2026-11-03', 777)];
+      const [m] = buildLedger(incomes, [], { target, rules });
+      const sp = Object.values(incomeSplits(incomes, target, rules));
+      for (const k of ['household', 'goal', 'risk']) {
+        assert.ok(Number.isInteger(m.alloc[k]) && m.alloc[k] >= 0, `${k} ${household}/${goal}/${risk}`);
+        assert.equal(sp.reduce((s, x) => s + x[k], 0), m.alloc[k]);
+      }
+      assert.equal(m.alloc.household + m.alloc.goal + m.alloc.risk, 999_999 + 3_333_331 + 777);
+      if (!goal) assert.equal(m.alloc.goal, 0);
+      if (!risk) assert.equal(m.alloc.risk, 0);
+    }
+  }
+});
+
+test('withRule: ирээдүйн төлөвлөгөөг орлоно, өнгөрснийг үлдээнэ, буруу мөрийг алгасна', () => {
+  const next = withRule(RULES, '2027-01', { household: 40, goal: 40, risk: 20 });
+  assert.equal(next.length, 2);
+  assert.equal(ruleFor('2026-12', next).household, 50);
+  assert.equal(ruleFor('2027-03', next).household, 40);
+  assert.equal(ruleFor('2026-10', next).household, 60);
+  assert.deepEqual(withRule(next, '2026-12', { household: 50, goal: 30, risk: 20 }), RULES);
+  assert.deepEqual(cleanRules([{ from: 'x', household: 100 }, { from: '2026-01', household: 90 }, null, { from: '2026-13', household: 100 }]), []);
+  assert.deepEqual(cleanRules(undefined), []);
 });

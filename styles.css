@@ -692,7 +692,7 @@ body:not([data-view="home"]) .sky { padding-bottom: 34px; }
 .entry-top .icon-btn { margin-right: -10px; }
 body.entry .sky { padding-bottom: 34px; }
 body.entry .entry-top { display: flex; }
-body.entry :is(.topbar, #overview, #tasks, #home-empty) { display: none; }
+body.entry :is(.topbar, #overview, #tasks, #home-empty, .coins-card) { display: none; }
 body.entry main { padding-bottom: calc(20px + env(safe-area-inset-bottom)); }
 body.entry .tabbar { transform: translateY(130%); }
 body.entry .save { position: sticky; bottom: calc(12px + env(safe-area-inset-bottom)); }
@@ -731,6 +731,7 @@ body.entry .preview:not(.bad, .warn, .tell) { display: none; }
 .split-bar { display: flex; height: 12px; border-radius: 9px; overflow: hidden; } .split-bar i { display: block; }
 .split ul { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 7px; }
 .split li { display: flex; justify-content: space-between; gap: 10px; font-size: 15px; font-weight: 500; } .split li b { font-weight: 700; } .split small { margin-left: 5px; font-size: 14px; color: var(--muted); }
+.split .linkish { margin-top: 2px; }
 .split li span::before { content: ''; display: inline-block; width: 10px; height: 10px; margin-right: 9px; border-radius: 50%; background: var(--c); }
 .note-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; margin-top: 12px; }
 .quick-note, .extra input { width: 100%; min-width: 0; min-height: 48px; padding: 0 15px; border: 1px solid transparent; border-radius: 15px; font-size: 16px; background: var(--fillsoft); color: var(--text); }
@@ -887,8 +888,11 @@ body.entry .preview:not(.bad, .warn, .tell) { display: none; }
 #chat-send { display: grid; place-items: center; width: 50px; height: 50px; padding: 0; border-radius: 50%; }
 
 /* Нээлттэй цонхны мэдэгдэл дээр нь гарна: доорх товчийг халхлахгүй */
-.sheet .toasts { top: calc(env(safe-area-inset-top) + 14px); bottom: auto; }
+.sheet .toasts, body.entry .toasts { top: calc(env(safe-area-inset-top) + 14px); bottom: auto; }
 .sheet::backdrop { background: var(--scrim); }
+.login #household-mode ~ form { margin-top: 16px; } .login form > .note { margin: 0; }
+.rule-list + .btn, .rule-list + .note + .btn { margin-top: 10px; }
+[data-view="home"] .coins-card { margin-top: 18px; }
 
 .celebrate.leave { pointer-events: none; }
 

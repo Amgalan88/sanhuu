@@ -12,51 +12,35 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const USER = 'd0000000-0000-4000-8000-0000000000d1';
 const HH = 'e0000000-0000-4000-8000-0000000000e1';
 
-test('new user finishes phone, verify, and household name, then sees the empty Home form', async () => {
-  const chrome = [
-    process.env.CHROME_PATH,
-    '/usr/bin/google-chrome',
-    '/usr/bin/google-chrome-stable',
-    '/usr/bin/chromium',
-  ].filter(Boolean).find((p) => existsSync(p));
-  assert.ok(chrome, 'Chrome is required');
-  const { default: puppeteer } = await import('puppeteer-core');
+test('an invited person opens the link, signs up, and joins without typing the code', () => withPage('#invite=AB23CD45', async (page) => {
+  await page.waitForSelector('#show-signup');
+  assert.match(await page.$eval('#login-sub', (el) => el.textContent), /урьсан/);
+  assert.equal(await page.evaluate(() => location.hash), '', 'the code stays in the address bar');
+  // SMS явуулаад буцаж ирэхэд хуудас дахин ачаалагдаж болно
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('#show-signup');
+  await page.click('#show-signup');
+  await page.type('#phone', '99112233');
+  await page.click('#consent');
+  await page.click('#phone-start button[type="submit"]');
+  await page.waitForSelector('#phone-password', { timeout: 8000 });
+  await page.type('#new-password', 'nuutsug1');
+  await page.type('#new-password2', 'nuutsug1');
+  await page.click('#consent');
+  await page.click('#phone-password button[type="submit"]');
 
-  const leaked = [];
-  const pageErrors = [];
-  const server = await startServer();
-  const browser = await puppeteer.launch({
-    executablePath: chrome,
-    headless: 'new',
-    args: ['--no-sandbox', '--disable-dev-shm-usage'],
-  });
-  try {
-    const page = await browser.newPage();
-    page.on('pageerror', (err) => pageErrors.push(err.message));
-    await page.setRequestInterception(true);
-    page.on('request', (req) => {
-      const url = req.url();
-      let host = '';
-      try { host = new URL(url).hostname; } catch { /* data urls */ }
-      if (host.endsWith('supabase.co')) {
-        leaked.push(url);
-        req.abort().catch(() => {});
-        return;
-      }
-      if (url.startsWith('https://cdn.jsdelivr.net/npm/@supabase/supabase-js')) {
-        req.respond({
-          status: 200,
-          contentType: 'application/javascript; charset=utf-8',
-          headers: { 'Access-Control-Allow-Origin': '*' },
-          body: mockSupabaseModule(),
-        }).catch(() => {});
-        return;
-      }
-      req.continue().catch(() => {});
-    });
-    await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
-    await page.setUserAgent('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1');
-    await page.goto(server.url, { waitUntil: 'domcontentloaded', timeout: 20000 });
+  await page.waitForSelector('#join-form:not([hidden])');
+  assert.equal(await page.$eval('#household-form', (el) => el.hidden), true);
+  assert.equal(await page.$eval('#invite-code-input', (el) => el.value), 'AB23CD45');
+  await page.type('#join-name', 'Бат');
+  await page.click('#join-form button[type="submit"]');
+  await page.waitForFunction(() => document.body.dataset.view === 'home' && !document.querySelector('#app').hidden, { timeout: 15000 });
+  const rpc = await page.evaluate(() => window.__rpcs.find((item) => item.name === 'join_household'));
+  assert.deepEqual(rpc.args, { p_code: 'AB23CD45', p_display_name: 'Бат', p_emoji: '🙂' });
+  assert.equal(await page.evaluate(() => localStorage.getItem('invite-pending')), null);
+}));
+
+test('new user finishes phone, verify, and household name, then sees the empty Home form', () => withPage('', async (page) => {
     await page.waitForSelector('#show-signup');
     await page.click('#show-signup');
     await page.waitForSelector('#phone-start');
@@ -111,13 +95,61 @@ test('new user finishes phone, verify, and household name, then sees the empty H
     const rpc = await page.evaluate(() => (window.__rpcs || []).find((item) => item.name === 'create_household'));
     assert.equal(rpc.args.p_name, 'Шинэ өрх');
     assert.equal(rpc.args.p_display_name, 'Сараа');
+}));
+
+async function withPage(hash, run) {
+  const chrome = [
+    process.env.CHROME_PATH,
+    '/usr/bin/google-chrome',
+    '/usr/bin/google-chrome-stable',
+    '/usr/bin/chromium',
+  ].filter(Boolean).find((p) => existsSync(p));
+  assert.ok(chrome, 'Chrome is required');
+  const { default: puppeteer } = await import('puppeteer-core');
+
+  const leaked = [];
+  const pageErrors = [];
+  const server = await startServer();
+  const browser = await puppeteer.launch({
+    executablePath: chrome,
+    headless: 'new',
+    args: ['--no-sandbox', '--disable-dev-shm-usage'],
+  });
+  try {
+    const page = await browser.newPage();
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+    await page.setRequestInterception(true);
+    page.on('request', (req) => {
+      const url = req.url();
+      let host = '';
+      try { host = new URL(url).hostname; } catch { /* data urls */ }
+      if (host.endsWith('supabase.co')) {
+        leaked.push(url);
+        req.abort().catch(() => {});
+        return;
+      }
+      if (url.startsWith('https://cdn.jsdelivr.net/npm/@supabase/supabase-js')) {
+        req.respond({
+          status: 200,
+          contentType: 'application/javascript; charset=utf-8',
+          headers: { 'Access-Control-Allow-Origin': '*' },
+          body: mockSupabaseModule(),
+        }).catch(() => {});
+        return;
+      }
+      req.continue().catch(() => {});
+    });
+    await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+    await page.setUserAgent('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1');
+    await page.goto(server.url + hash, { waitUntil: 'domcontentloaded', timeout: 20000 });
+    await run(page);
     assert.deepEqual(leaked, []);
     assert.deepEqual(pageErrors, []);
   } finally {
     await browser.close();
     await server.close();
   }
-});
+}
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8',

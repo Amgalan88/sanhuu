@@ -396,3 +396,49 @@ begin
   end if;
 end
 $rls_on$;
+
+-- Allocation rules: the owner edits only their own household; bad shapes are refused.
+reset role;
+set role authenticated;
+select set_config('request.jwt.claim.sub', 'a1111111-1111-4111-8111-111111111111', false);
+do $alloc_rules$
+declare
+  mine uuid;
+  other uuid;
+  n int;
+begin
+  select hid into mine from iso_hh where who = 'A';
+  select hid into other from iso_hh where who = 'B';
+  update public.households
+    set alloc_rules = '[{"from":"2027-01","household":50,"goal":30,"risk":20}]' where id = mine;
+  get diagnostics n = row_count;
+  if n <> 1 then raise exception 'owner cannot save allocation rules'; end if;
+  update public.households set alloc_rules = '[]' where id = other;
+  get diagnostics n = row_count;
+  if n <> 0 then raise exception 'A changed the allocation rules of B'; end if;
+  begin
+    update public.households set alloc_rules = '{"household":100}' where id = mine;
+    raise exception 'a non-array allocation rule was accepted';
+  exception
+    when check_violation then null;
+  end;
+end
+$alloc_rules$;
+
+-- An ordinary member can read the rules but not change them.
+reset role;
+update public.household_members set role = 'member' where user_id = 'a1111111-1111-4111-8111-111111111111';
+set role authenticated;
+do $alloc_member$
+declare
+  n int;
+begin
+  if (select alloc_rules -> 0 ->> 'goal' from public.households) <> '30' then
+    raise exception 'member cannot read the allocation rules';
+  end if;
+  update public.households set alloc_rules = '[]';
+  get diagnostics n = row_count;
+  if n <> 0 then raise exception 'a member changed the allocation rules'; end if;
+end
+$alloc_member$;
+reset role;

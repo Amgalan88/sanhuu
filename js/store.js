@@ -11,7 +11,7 @@
 // kind: 'income' | 'expense' | 'achievement'
 // transfers: орлогын хуваарилалтыг дансанд байршуулсан тэмдэглэл { income_id, account, amount }
 
-import { describe, sourceOf, allocLabel } from './finance.js';
+import { describe, sourceOf, allocLabel, cleanAlloc, monthLabel, withRule } from './finance.js';
 import { cleanBody } from './chat.js';
 import { blobToDataURL } from './image.js';
 import { normalizeMnPhone, phoneAuthError } from './phone-auth.js';
@@ -28,10 +28,11 @@ const thumbOf = (path) => path.replace(/\.jpg$/, '_t.jpg'); // жижиг хув
 const nowISO = () => new Date().toISOString();
 const PUSH_VERB = { add: 'нэмлээ', delete: 'устгалаа', undo: 'буцаалаа', restore: 'сэргээлээ', done: 'байршууллаа', edit: 'өөрчиллөө' };
 const typeText = (t) => `⚙️ Орлогын төрөл: ${sourceOf(t.key).emoji} ${sourceOf(t.key).name} → ${t.emoji} ${t.name} · ${allocLabel(t.alloc)}`;
+const ruleText = (from, alloc) => `⚙️ Орлогын хуваарилалт: ${allocLabel(alloc)} · ${monthLabel(from)}аас`;
 const missingTable = (error) => error?.code === 'PGRST205' || error?.code === '42P01';
 const missingGoalColumn = (error) => {
   const msg = `${error?.message || ''} ${error?.details || ''}`;
-  return error?.code === '42703' || error?.code === 'PGRST204' || /monthly_target/.test(msg);
+  return error?.code === '42703' || error?.code === 'PGRST204' || /monthly_target|alloc_rules/.test(msg);
 };
 
 export function uuid() {
@@ -332,21 +333,36 @@ export class SupabaseStore {
     return this.me;
   }
 
-  // monthly_target байхгүй (миграци хараахан ороогүй) бол нэрээ уншаад зорилтыг хоосон үлдээнэ.
-  // Апп тэгвэл шинэ өрхийн анхны зорилтыг ашиглана — одоогийн өрхийн 4 саятай адил харагдана.
+  // alloc_rules, monthly_target багана байхгүй (миграци хараахан ороогүй) бол түүнгүйгээр уншина.
+  // Апп тэгвэл анхны утгыг ашиглана: 4 саяын зорилт, 60/20/20.
+  #householdCols = ['id, name, monthly_target, alloc_rules', 'id, name, monthly_target', 'id, name'];
   async #loadHousehold() {
-    const first = await this.sb.from('households')
-      .select('id, name, monthly_target')
+    const { data, error } = await this.sb.from('households')
+      .select(this.#householdCols[0])
       .eq('id', this.householdId)
       .maybeSingle();
-    if (!first.error) return first.data;
-    if (!missingGoalColumn(first.error)) throw first.error;
-    const again = await this.sb.from('households')
-      .select('id, name')
-      .eq('id', this.householdId)
-      .maybeSingle();
-    if (again.error) throw again.error;
-    return again.data ? { ...again.data, monthly_target: null } : null;
+    if (error) {
+      if (!missingGoalColumn(error) || this.#householdCols.length < 2) throw error;
+      this.#householdCols.shift(); // дараагийн ачаалалд дахин алдаа өгөхгүй
+      return this.#loadHousehold();
+    }
+    this.allocRulesMissing = this.#householdCols.length < 3;
+    return data ? { monthly_target: null, alloc_rules: [], ...data } : null;
+  }
+
+  /** from сараас мөрдөх ерөнхий хувь. Өмнөх сарууд хэвээр. */
+  async saveAllocRule({ from, alloc }) {
+    this.#requireHousehold();
+    const clean = cleanAlloc(alloc);
+    if (!clean) throw new Error('Хувийн нийлбэр 100 байна');
+    const alloc_rules = withRule(this.household.alloc_rules, from, clean);
+    const { data, error } = await this.sb.from('households')
+      .update({ alloc_rules }).eq('id', this.householdId).select('id');
+    if (error) throw new Error(missingGoalColumn(error) ? 'Хувь өөрчлөх тохиргоо серверт хараахан нэмэгдээгүй байна' : rpcMessage(error));
+    if (!data?.length) throw new Error('Өрхийн эзэн эсвэл админ өөрчилнө');
+    this.household = { ...this.household, alloc_rules };
+    await this.#audit('edit', ruleText(from, clean));
+    return this.household;
   }
 
   async saveHouseholdSettings({ monthlyTarget }) {
@@ -713,7 +729,7 @@ export class LocalStore {
   mode = 'demo';
   needsHousehold = false;
   householdId = 'local-household';
-  household = { id: 'local-household', name: 'Туршилтын өрх', monthly_target: 4_000_000 };
+  household = { id: 'local-household', name: 'Туршилтын өрх', monthly_target: 4_000_000, alloc_rules: [] };
   base = [
     { user_id: 'local-a', name: 'Гишүүн', emoji: '🙂', role: 'owner' },
     { user_id: 'local-b', name: 'Гишүүн 2', emoji: '🙂', role: 'member' },
@@ -802,6 +818,14 @@ export class LocalStore {
       throw new Error('Сарын зорилт 100,000–999,999,999₮ байна');
     }
     this.household = { ...this.household, monthly_target: target };
+    return this.household;
+  }
+
+  async saveAllocRule({ from, alloc }) {
+    const clean = cleanAlloc(alloc);
+    if (!clean) throw new Error('Хувийн нийлбэр 100 байна');
+    this.household = { ...this.household, alloc_rules: withRule(this.household.alloc_rules, from, clean) };
+    this.#mutate((db) => this.#audit(db, 'edit', ruleText(from, clean)));
     return this.household;
   }
 

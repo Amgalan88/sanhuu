@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { LocalStore, SupabaseStore } from '../js/store.js';
 import {
   authGate, householdNameError, personNameError, inviteCodeError, normalizeInviteCode, rpcMessage,
+  inviteFromHash, inviteText, pendingInvite, setPendingInvite, saveSentInvite, loadSentInvite,
 } from '../js/household.js';
 import { recipientUserIds } from '../supabase/functions/notify/recipients.js';
 
@@ -255,4 +256,33 @@ test('notify зөвхөн өгсөн өрхийн бусад гишүүдэд', 
   assert.deepEqual(recipientUserIds(members, 'enkh', { test: true }), ['enkh']);
   assert.deepEqual(recipientUserIds(members, 'bold'), []);
   assert.deepEqual(recipientUserIds([{ user_id: 'enkh' }, { user_id: 'enkh' }], 'enkh'), []);
+});
+
+const memStore = () => {
+  const m = new Map();
+  return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) };
+};
+
+test('урилгын линк: код hash-аас уншигдана, буруу линк үл тоогдоно', () => {
+  const text = inviteText('AB23CD45', 'https://app.example/', 'Бидний гэр');
+  const url = text.match(/https:\S+/)[0];
+  assert.equal(inviteFromHash(new URL(url).hash), 'AB23CD45');
+  assert.equal(new URL(url).search, '', 'code must stay out of the query string');
+  for (const bad of ['', '#home', '#invite=', '#invite=<img>', '#invite=AB12']) assert.equal(inviteFromHash(bad), null);
+  const s = memStore();
+  setPendingInvite('AB23CD45', s);
+  assert.equal(pendingInvite(s), 'AB23CD45');
+  setPendingInvite(null, s);
+  assert.equal(pendingInvite(s), null);
+});
+
+test('явуулсан урилга дахин нээхэд үлдэж, ашиглагдсан эсвэл дууссан бол арилна', () => {
+  const s = memStore();
+  const expires_at = new Date(Date.now() + 864e5).toISOString();
+  saveSentInvite('h1', { code: 'AB23CD45', expires_at }, 1, s);
+  assert.equal(loadSentInvite('h1', 1, s).code, 'AB23CD45');
+  assert.equal(loadSentInvite('h2', 1, s), null);
+  assert.equal(loadSentInvite('h1', 2, s), null, 'a new member means the code was used');
+  saveSentInvite('h1', { code: 'AB23CD45', expires_at }, 1, s);
+  assert.equal(loadSentInvite('h1', 1, s, Date.now() + 2 * 864e5), null);
 });

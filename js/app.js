@@ -2,7 +2,7 @@ import {
   TARGET, ACCOUNTS, SAVING_KEYS, EXPENSE_CATEGORIES, INCOME_SOURCES, categoryOf, sourceOf, expenseAccount,
   buildLedger, emptyMonth, monthKey, addMonths, monthLabel, todayISO, spendLevel,
   fmt, fmtNum, fmtShort, fmtSigned, incomeSplits, MINUS, parseAmount, describe,
-  applyIncomeTypes, cleanAlloc, splitByPct, allocLabel, DEFAULT_SOURCES, accountKey, MERGED_INTO,
+  applyIncomeTypes, cleanAlloc, splitByPct, allocLabel, DEFAULT_SOURCES, accountKey, MERGED_INTO, ruleFor, cleanRules,
   directAlloc, directAccount, dailyAllowance,
 } from './finance.js';
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
@@ -26,7 +26,10 @@ import {
 } from './music.js';
 import { customLink, setCustomLink, parseYouTube } from './youtube.js';
 import { cleanBody, unreadCount, readCursor, clockTime, dayHeading } from './chat.js';
-import { authGate, householdNameError, personNameError, inviteCodeError } from './household.js';
+import {
+  authGate, householdNameError, personNameError, inviteCodeError,
+  inviteFromHash, inviteText, saveSentInvite, loadSentInvite, pendingInvite, setPendingInvite,
+} from './household.js';
 import { LEGAL } from './legal-config.js';
 import { CONSENT_REQUIRED, consentCheckboxHtml, signupAllowed } from './consent.js';
 import { downloadFiles, exportFiles } from './export.js';
@@ -88,7 +91,7 @@ const S = {
   coinMode: 'total',
   achievements: [],
   achievementsMissing: false,
-  inviteCode: null,
+  invite: null,           // явуулсан, хараахан ашиглагдаагүй урилга { code, expires_at }
   incomeTypes: [],        // орлогын төрлийн тохиргоо { key, name, emoji, alloc, updated_by, updated_at }
   incomeTypesMissing: false,
   typeEdit: null,         // засаж буй төрөл (цонх)
@@ -119,8 +122,10 @@ const goalName = () => `${goalShort()}ын зорилт`;
 const canManageHousehold = () => S.me?.role === 'owner' || S.me?.role === 'admin';
 const noTransactions = () => !S.incomes?.length && !S.expenses?.length;
 function ledgerOf(incomes, expenses, toMonth) {
-  return buildLedger(incomes, expenses, { toMonth, target: goalTarget() });
+  return buildLedger(incomes, expenses, { toMonth, target: goalTarget(), rules: allocRules() });
 }
+const allocRules = () => S.store?.household?.alloc_rules || [];
+const splitsOf = (incomes) => incomeSplits(incomes, goalTarget(), allocRules());
 // Профайл зураг байвал зураг, үгүй бол эможи
 const av = (a, cls = '') => (a.avatar_url
   ? `<img class="av ${cls}" src="${esc(a.avatar_url)}" alt="">`
@@ -140,6 +145,11 @@ paintIcons();
 boot();
 
 async function boot() {
+  const invited = inviteFromHash(location.hash);
+  if (invited) {
+    setPendingInvite(invited);
+    history.replaceState(null, '', location.pathname + location.search); // код хаягийн мөрөнд үлдэхгүй
+  }
   applyTheme(getTheme());
   initBackdrop(); // цас · бороо · нар · навч
   syncThemeColor();
@@ -177,7 +187,7 @@ function showLogin(error = '', mode = '') {
   $('#login').hidden = false;
   $('#login-error').textContent = error;
   const sub = $('#login-sub');
-  if (sub) sub.textContent = 'Гэр бүлийн нийтийн данс';
+  if (sub) sub.textContent = pendingInvite() ? 'Таныг өрхөд урьсан байна. Нэвтрэх эсвэл бүртгүүлээд нэгдэнэ.' : 'Гэр бүлийн нийтийн данс';
   const body = $('#login-body');
 
   if (mode === 'recovery' || S.store.recovery) {
@@ -574,24 +584,43 @@ function showHousehold() {
   $('#login').hidden = false;
   $('#login-error').textContent = '';
   const sub = $('#login-sub');
-  if (sub) sub.textContent = '3 · Өрхийн нэр';
+  if (sub) sub.textContent = '3 · Өрх';
+  const code = pendingInvite();
   $('#login-body').innerHTML = `
     ${renderStepBar(3)}
-    <p class="note" style="margin-top:0">Сүүлийн алхам. Өрхөө нэрлээд нүүр дээр шууд орлого, зарлага нэмнэ. Зорилт, хувийг дараа нь тохируулна.</p>
+    <div class="seg" id="household-mode" role="group" aria-label="Өрх үүсгэх эсвэл нэгдэх">
+      <button type="button" data-hh-mode="new">Шинэ өрх</button>
+      <button type="button" data-hh-mode="join">Урилгатай</button>
+    </div>
     <form id="household-form" novalidate>
+      <p class="note">Сүүлийн алхам. Гэр бүлийн хүн тань энэ аппыг ашигладаг бол шинээр үүсгэлгүй, урилгаар нь нэгдээрэй.</p>
       <label for="household-name">Өрхийн нэр</label>
       <input class="field" id="household-name" name="household" maxlength="80" required placeholder="Жишээ: Бидний гэр">
       <label for="person-name">Таны нэр</label>
       <input class="field" id="person-name" name="person" autocomplete="name" maxlength="40" required placeholder="Жишээ: Сараа">
       <button class="btn primary block" style="margin-top:8px;min-height:54px" type="submit">Өрх үүсгэх</button>
     </form>
-    <div class="login-or">эсвэл урилгаар нэгдэх</div>
     <form id="join-form" novalidate>
+      <p class="note">${code ? 'Урилгын код бэлэн байна. Нэрээ бичээд нэгдээрэй.' : 'Гэр бүлийн хүн тань аппын Бусад хэсгээс код явуулна.'}</p>
+      <label for="join-name">Таны нэр</label>
+      <input class="field" id="join-name" name="person" autocomplete="name" maxlength="40" required placeholder="Жишээ: Сараа">
       <label for="invite-code-input">Урилгын код</label>
-      <input class="field" id="invite-code-input" name="code" autocapitalize="characters" autocomplete="off" maxlength="12" placeholder="8 тэмдэгт" required>
-      <button class="btn block" style="margin-top:8px;min-height:54px" type="submit">Урилгын кодоор нэгдэх</button>
-      <button type="button" class="linkish" id="household-logout">Гарах</button>
-    </form>`;
+      <input class="field" id="invite-code-input" name="code" autocapitalize="characters" autocomplete="off" maxlength="12" placeholder="8 тэмдэгт" value="${esc(code || '')}" required>
+      <button class="btn primary block" style="margin-top:8px;min-height:54px" type="submit">Өрхөд нэгдэх</button>
+    </form>
+    <button type="button" class="linkish" id="household-logout">Гарах</button>`;
+
+  const setMode = (mode) => {
+    $('#household-form').hidden = mode !== 'new';
+    $('#join-form').hidden = mode !== 'join';
+    $$('#household-mode button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.hhMode === mode)));
+    $('#login-error').textContent = '';
+  };
+  $('#household-mode').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-hh-mode]');
+    if (b) setMode(b.dataset.hhMode);
+  });
+  setMode(code ? 'join' : 'new');
 
   $('#household-logout').addEventListener('click', async () => {
     await S.store.signOut();
@@ -620,7 +649,7 @@ function showHousehold() {
 
   $('#join-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const displayName = $('#person-name').value;
+    const displayName = $('#join-name').value;
     const code = $('#invite-code-input').value;
     $('#login-error').textContent = personNameError(displayName) || inviteCodeError(code);
     if ($('#login-error').textContent) return;
@@ -629,11 +658,12 @@ function showHousehold() {
     btn.textContent = 'Нэгдэж байна…';
     try {
       S.me = await S.store.joinHousehold({ code, displayName });
+      setPendingInvite(null);
       openGate();
     } catch (err) {
       $('#login-error').textContent = err.message;
       btn.disabled = false;
-      btn.textContent = 'Урилгын кодоор нэгдэх';
+      btn.textContent = 'Өрхөд нэгдэх';
     }
   });
 }
@@ -657,6 +687,10 @@ async function enterApp() {
     startTicker();
   }
   S.store.subscribe(onRemote);
+  if (pendingInvite()) {
+    setPendingInvite(null);
+    toast('Та аль хэдийн өрхтэй тул урилгыг ашиглаагүй.', { kind: 'info', ms: 6000 });
+  }
   try {
     await reload();
   } catch (e) {
@@ -704,7 +738,7 @@ function applyTypes() {
 function recompute() {
   const cur = currentMonth();
   S.ledger = ledgerOf(S.incomes, S.expenses, S.month > cur ? S.month : cur);
-  S.splits = incomeSplits(S.incomes, goalTarget());
+  S.splits = splitsOf(S.incomes);
 }
 
 function txState() {
@@ -936,7 +970,7 @@ function updateQuick() {
       text = `${goalName()} яг биелнэ!`;
       cls = 'ok';
     } else {
-      text = `Зорилтоос ${fmt(after - goal)} илүү. Илүүг нь Зорилтот, Эрсдэлийн санд хувааж хийнэ.`;
+      text = `Зорилтоос ${fmt(after - goal)} илүү. ${excessText(m)}`;
       cls = amount ? 'ok tell' : '';
     }
   }
@@ -952,17 +986,25 @@ function updateQuick() {
   renderSplit(isExp || direct ? null : { amount, date, source: cat });
 }
 
+/** Зорилтоос илүү орлого хаашаа орох вэ (тухайн сарын хувиас хамаарна) */
+function excessText(month) {
+  const to = SAVING_KEYS.filter((k) => ruleFor(month, allocRules())[k]);
+  return to.length > 1 ? 'Илүүг нь Зорилтот, Эрсдэлийн санд хувааж хийнэ.'
+    : `Илүү нь ${ACC[to[0] || 'household'].to.toLowerCase()} орно.`;
+}
+
 /** Орлого хуваахад данс бүрт яг хэд орох вэ: дэвтэртэй ижил дүрмээр бодно */
 function renderSplit(q) {
   const box = $('#split');
   box.hidden = !q?.amount;
   if (box.hidden) { box.innerHTML = ''; return; }
   const row = { id: 'draft', ...q, alloc: sourceOf(q.source)?.alloc || null, created_at: '9999' };
-  const parts = incomeSplits([...S.incomes, row], goalTarget()).draft;
+  const parts = splitsOf([...S.incomes, row]).draft;
   const share = (k) => (parts[k] / q.amount) * 100;
   box.innerHTML = `
     <div class="split-bar" aria-hidden="true">${ACCOUNTS.filter((a) => parts[a.key]).map((a) => `<i style="width:${share(a.key)}%;background:var(--acc-${a.key})"></i>`).join('')}</div>
-    <ul>${ACCOUNTS.filter((a) => parts[a.key]).map((a) => `<li style="--c:var(--acc-${a.key})"><span>${a.name} <small>${Math.round(share(a.key))}%</small></span><b class="num">${fmt(parts[a.key])}</b></li>`).join('')}</ul>`;
+    <ul>${ACCOUNTS.filter((a) => parts[a.key]).map((a) => `<li style="--c:var(--acc-${a.key})"><span>${a.name} <small>${Math.round(share(a.key))}%</small></span><b class="num">${fmt(parts[a.key])}</b></li>`).join('')}</ul>
+    ${row.alloc || canManageHousehold() ? '<button type="button" class="linkish" data-edit-split>Хувь өөрчлөх</button>' : ''}`;
 }
 
 function shake(el) {
@@ -1157,7 +1199,7 @@ function paintAlloc(values) {
     const amount = Math.round(values[`n:${a.key}`] || 0);
     if (bar) bar.style.width = `${width}%`;
     if (amt) amt.textContent = fmt(amount);
-    if (label) label.textContent = `${total > 0 ? Math.round((amount / total) * 100) : a.pct}%`;
+    if (label) label.textContent = `${total > 0 ? Math.round((amount / total) * 100) : ruleFor(S.month, allocRules())[a.key]}%`;
   }
 }
 
@@ -1229,6 +1271,7 @@ function renderSummary() {
   const r = rowOf(S.month);
   const goal = goalTarget();
   const goalPct = pct(r.income, goal);
+  const rule = ruleFor(S.month, allocRules());
   const goalText = r.income > goal ? `${fmt(r.excess)} илүү`
     : r.income === goal ? 'Биелсэн'
     : r.income ? `${fmt(goal - r.income)} дутуу` : 'Орлого бүртгээгүй';
@@ -1257,7 +1300,7 @@ function renderSummary() {
       ${ACCOUNTS.map((a) => {
         const amount = Math.round(shown[`n:${a.key}`] || 0);
         const width = Math.max(0, shown[`w:${a.key}`] || 0);
-        const share = totalNow > 0 ? Math.round((amount / totalNow) * 100) : a.pct;
+        const share = totalNow > 0 ? Math.round((amount / totalNow) * 100) : rule[a.key];
         return `<div class="alloc-row">
           <div class="alloc-top"><span>${a.name} <span class="muted" data-alloc-pct="${a.key}">${share}%</span></span><b class="num" data-alloc-amt="${a.key}">${fmt(amount)}</b></div>
           <div class="alloc-track"><i data-acc="${a.key}" style="width:${width}%;background:var(--acc-${a.key})"></i></div>
@@ -1269,7 +1312,7 @@ function renderSummary() {
       <summary>Дэлгэрэнгүй</summary>
       <ul class="kv">
         ${SAVING_KEYS.filter((k) => r.withdrawn[k]).map((k) => line(`${ACC[k].from} гарсан`, fmtSigned(r.withdrawn[k], 'expense'))).join('')}
-        ${r.excess > 0 ? SAVING_KEYS.map((k) => line(`Илүүдлээс ${ACC[k].to.toLowerCase()}`, `+${fmt(r.std[k] - (goal * ACC[k].pct) / 100)}`)).join('') : ''}
+        ${r.excess > 0 ? SAVING_KEYS.filter((k) => rule[k]).map((k) => line(`Илүүдлээс ${ACC[k].to.toLowerCase()}`, `+${fmt(r.std[k] - Math.floor((goal * rule[k]) / 100))}`)).join('') : ''}
       </ul>
     </details>` : ''}`;
 }
@@ -1463,11 +1506,11 @@ function goTasks() {
 }
 
 function renderCoins() {
-  if (S.view !== 'ach' || noTransactions()) return; // нуугдсан үед 3D эхлүүлэхгүй
+  if (S.view !== 'home' || noTransactions()) return; // нуугдсан үед 3D эхлүүлэхгүй
   const host = $('#coins');
   if (!S.coins) {
     S.coins = createCoins3D(host, { reducedMotion }) || 'none';
-    if (S.coins === 'none') host.innerHTML = '<div class="coins-fallback">🪙 3D харагдац энэ төхөөрөмж дээр ажиллахгүй байна.<br>Дансны дүнг Нүүр хуудаснаас харна уу.</div>';
+    if (S.coins === 'none') host.innerHTML = '<div class="coins-fallback">🪙 3D харагдац энэ төхөөрөмж дээр ажиллахгүй байна.<br>Дансны дүн дээр харагдана.</div>';
   }
   $$('#coin-mode button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.coinMode === S.coinMode)));
   if (S.coins === 'none') return;
@@ -2012,10 +2055,25 @@ function openTypeSheet(key) {
   const s = sourceOf(key);
   S.typeEdit = {
     key, emoji: s.emoji, custom: !!s.alloc,
-    pct: { ...(s.alloc || Object.fromEntries(ACCOUNTS.map((a) => [a.key, a.pct]))) },
+    pct: { ...(s.alloc || ruleFor(currentMonth(), allocRules())) },
   };
   $('#type-name').value = s.name;
   $('#type-name').placeholder = DEFAULT_SOURCES[key].name;
+  renderTypeSheet();
+  $('#type-sheet').showModal();
+}
+
+// Ерөнхий хувь: төрөл засахтай нэг цонх, зөвхөн хувь ба хэзээнээс мөрдөхийг асууна
+function openRuleSheet() {
+  if (!canManageHousehold()) { toast('Өрхийн эзэн эсвэл админ өөрчилнө.', { kind: 'info' }); return; }
+  if (S.store.allocRulesMissing) {
+    toast('Хувь өөрчлөх тохиргоо серверт хараахан нэмэгдээгүй байна.', { kind: 'err', ms: 6000 });
+    return;
+  }
+  const cur = currentMonth();
+  // Энэ сард аль хэдийн банкаар шилжүүлсэн бол дүн нь зөрөхөөс сэргийлж дараа сараас санал болгоно
+  const moved = S.incomes.some((r) => monthKey(r.date) === cur && !r.alloc && S.transfers.some((t) => t.income_id === r.id));
+  S.typeEdit = { rule: true, custom: true, when: moved ? 'next' : 'now', moved, pct: { ...ruleFor(cur, allocRules()) } };
   renderTypeSheet();
   $('#type-sheet').showModal();
 }
@@ -2035,12 +2093,15 @@ function renderTypeTotals() {
     tl.textContent = total === 100 ? 'Нийт 100% ✅' : `Нийт ${total}% — 100 болгоно уу`;
   }
   const ex = $('#type-example');
-  if (ex) {
+  if (ex && e.rule) {
+    const goal = goalTarget();
+    ex.textContent = ok ? `Сард ${goalShort()} орвол: ${ACCOUNTS.filter((a) => e.pct[a.key]).map((a) => `${a.short} ${fmt((goal * e.pct[a.key]) / 100)}`).join(' · ')}` : '';
+  } else if (ex) {
     const a = e.custom && total === 100 ? cleanAlloc(e.pct) : null;
     const sp = a ? splitByPct(500_000, a) : null;
     ex.textContent = sp
       ? `500,000₮ → ${ACCOUNTS.filter((x) => sp[x.key]).map((x) => `${x.emoji} ${fmt(sp[x.key])}`).join(' · ')}`
-      : e.custom ? '' : `🏠 60 / 🎯 20 / 🛡️ 20 · сард ${goalShort()}ас илүү бол илүүдэл 🎯, 🛡️ дансанд тэнцүү`;
+      : e.custom ? '' : allocLabel(ruleFor(currentMonth(), allocRules()));
   }
   const btn = $('#type-save');
   btn.disabled = !ok;
@@ -2049,7 +2110,15 @@ function renderTypeTotals() {
 
 function renderTypeSheet() {
   const e = S.typeEdit;
-  $('#type-emojis').innerHTML = TYPE_EMOJIS.map((x) => `<button type="button" data-type-emoji="${x}" aria-pressed="${x === e.emoji}">${x}</button>`).join('');
+  $('#type-sheet-title').textContent = e.rule ? 'Хуваарилалтын хувь' : 'Орлогын төрөл';
+  ['#type-name', '#type-emojis', '#type-mode'].forEach((q) => { $(q).hidden = !!e.rule; });
+  ['#rule-lead', '#rule-when'].forEach((q) => { $(q).hidden = !e.rule; });
+  $$('#rule-when button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.ruleWhen === e.when)));
+  $('#type-note').textContent = !e.rule ? 'Зөвхөн цаашид бүртгэх орлогод үйлчилнэ.'
+    : e.when === 'next' ? `${monthLabel(addMonths(currentMonth(), 1), false)}аас мөрдөнө. Энэ сар хэвээр.`
+    : e.moved ? 'Энэ сард зарим орлогоо шилжүүлчихсэн байна. Одоо өөрчилбөл дүн нь зөрж магадгүй.'
+    : 'Энэ сарын орлого шинэ хувиар дахин хуваагдана. Өнгөрсөн сарууд хэвээр.';
+  if (!e.rule) $('#type-emojis').innerHTML = TYPE_EMOJIS.map((x) => `<button type="button" data-type-emoji="${x}" aria-pressed="${x === e.emoji}">${x}</button>`).join('');
   $$('#type-mode button').forEach((b) => b.setAttribute('aria-pressed', String((b.dataset.typeMode === 'custom') === e.custom)));
   $('#type-pcts').hidden = !e.custom;
   $('#type-pcts').innerHTML = e.custom ? ACCOUNTS.map((a) => `
@@ -2062,6 +2131,28 @@ function renderTypeSheet() {
   renderTypeTotals();
 }
 
+async function saveRule() {
+  const e = S.typeEdit;
+  const alloc = cleanAlloc(e.pct);
+  if (!alloc) { shake($('#type-pcts')); return; }
+  const btn = $('#type-save');
+  btn.classList.add('busy');
+  try {
+    await S.store.saveAllocRule({ from: e.when === 'next' ? addMonths(currentMonth(), 1) : currentMonth(), alloc });
+    $('#type-sheet').close();
+    recompute();
+    renderAll();
+    updateQuick();
+    // Маягт дээр шинэ хуваалт шууд харагддаг тул давхар мэдэгдэхгүй
+    if (!document.body.classList.contains('entry') || e.when === 'next') toast(`Хувь хадгаллаа: ${allocLabel(alloc)}${e.when === 'next' ? ' · дараа сараас' : ''}`);
+    scheduleReload(800);
+  } catch (err) {
+    toast(`⚠️ Хадгалж чадсангүй: ${err.message}`, { kind: 'err', ms: 6000 });
+  } finally {
+    btn.classList.remove('busy');
+  }
+}
+
 function wireIncomeTypes() {
   const sheet = $('#type-sheet');
   sheet.addEventListener('click', (ev) => {
@@ -2071,6 +2162,8 @@ function wireIncomeTypes() {
     if (em) { e.emoji = em.dataset.typeEmoji; renderTypeSheet(); return; }
     const md = ev.target.closest('[data-type-mode]');
     if (md) { e.custom = md.dataset.typeMode === 'custom'; renderTypeSheet(); return; }
+    const wh = ev.target.closest('[data-rule-when]');
+    if (wh) { e.when = wh.dataset.ruleWhen; renderTypeSheet(); return; }
     const st = ev.target.closest('[data-pct-step]');
     if (st) {
       const [k, d] = st.dataset.pctStep.split(':');
@@ -2089,6 +2182,7 @@ function wireIncomeTypes() {
   $('#type-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const e = S.typeEdit;
+    if (e.rule) return saveRule();
     const name = $('#type-name').value.trim().slice(0, 40) || DEFAULT_SOURCES[e.key].name;
     const alloc = e.custom ? cleanAlloc(e.pct) : null;
     if (e.custom && !alloc) { shake($('#type-pcts')); return; }
@@ -2127,10 +2221,12 @@ function renderMore() {
       <button type="button" class="btn" id="logout">${icon('logout')} Гарах</button>
     </div>`;
   $('#invite').hidden = demo;
-  $('#invite').innerHTML = S.inviteCode ? `
-    <p class="note">Энэ кодыг явуулна. Тэр хүн бүртгүүлээд кодоо оруулна. 7 хоног, нэг удаа хүчинтэй.</p>
-    <p class="invite-code" id="invite-code">${esc(S.inviteCode)}</p>
-    <div class="btn-row"><button type="button" class="btn primary" id="invite-copy">Код хуулах</button><button type="button" class="btn" id="invite-create">Шинэ код</button></div>`
+  S.invite = demo ? null : loadSentInvite(S.store.householdId, (S.store.admins || []).length);
+  $('#invite').innerHTML = S.invite ? `
+    <p class="note">Урилга бэлэн. Линкийг нээгээд бүртгүүлэхэд таны өрхөд шууд нэгдэнэ. ${longDate(S.invite.expires_at.slice(0, 10))} хүртэл, нэг хүнд хүчинтэй.</p>
+    <p class="invite-code" id="invite-code">${esc(S.invite.code)}</p>
+    <div class="btn-row"><button type="button" class="btn primary" id="invite-share">Урилга явуулах</button><button type="button" class="btn" id="invite-copy">Код хуулах</button></div>
+    <button type="button" class="linkish" id="invite-create">Өөр хүнд шинэ код</button>`
     : '<button type="button" class="btn block" id="invite-create">Гэр бүлийн хүн урих</button>';
 
   renderNotif();
@@ -2139,7 +2235,10 @@ function renderMore() {
 
   const goal = goalTarget();
   const manage = canManageHousehold();
-  $('#sum-rules').textContent = `${ACCOUNTS.map((a) => a.pct).join(' / ')} · зорилт ${goalShort()}`;
+  const cur = currentMonth();
+  const rule = ruleFor(cur, allocRules());
+  const soon = cleanRules(allocRules()).find((r) => r.from > cur);
+  $('#sum-rules').textContent = `${ACCOUNTS.map((a) => rule[a.key]).join(' / ')} · зорилт ${goalShort()}`;
   $('#rules').innerHTML = `
     <form id="goal-form" class="goal-form">
       <label for="goal-target">Сарын орлогын зорилт</label>
@@ -2147,10 +2246,12 @@ function renderMore() {
       ${manage ? '<button type="submit" class="btn">Хадгалах</button>' : '<p class="note">Өрхийн эзэн эсвэл админ өөрчилнө.</p>'}
     </form>
     <h3>${esc(goalShort())} хүртэлх орлогыг ингэж хуваана</h3>
-    <ul class="rule-list">${ACCOUNTS.map((a) => `<li style="--c:var(--acc-${a.key})"><span>${a.name}</span><b>${a.pct}%</b><span class="num muted">${fmt((goal * a.pct) / 100)}</span></li>`).join('')}</ul>
+    <ul class="rule-list">${ACCOUNTS.map((a) => `<li style="--c:var(--acc-${a.key})"><span>${a.name}</span><b>${rule[a.key]}%</b><span class="num muted">${fmt((goal * rule[a.key]) / 100)}</span></li>`).join('')}</ul>
+    ${soon ? `<p class="note">${monthLabel(soon.from, false)}аас: ${ACCOUNTS.map((a) => soon[a.key]).join(' / ')}</p>` : ''}
+    ${manage ? '<button type="button" class="btn block" data-edit-rule>Хувь өөрчлөх</button>' : ''}
     <details>
       <summary>Яаж тооцдог вэ</summary>
-      <p class="note"><b>Зорилтоос илүү орлого:</b> илүү хэсэг нь Зорилтот, Эрсдэлийн санд тэнцүү хуваагдана.</p>
+      <p class="note"><b>Зорилтоос илүү орлого:</b> ${excessText(cur)}</p>
       <p class="note"><b>Өрхийн данс:</b> үлдсэн мөнгө дараа сард шилжинэ. Хэтэрсэн бол дараа сараас хасагдана.</p>
       <p class="note"><b>Зорилтот, Эрсдэлийн сан:</b> хуримтлагдана. Эндээс зарлага гаргахад зөвхөн тухайн дансаас хасагдана.</p>
       <p class="note"><b>Өөрийн хувьтай төрөл:</b> сарын зорилтод орохгүй, шууд тохируулсан хувиар хуваагдана.</p>
@@ -2201,7 +2302,7 @@ function tickerMessages() {
   const sar = `${monthLabel(S.month, false)}ын`;
   const m = [];
   const goal = goalTarget();
-  if (r.income > goal) m.push(`🎉 Илүүдэл ${fmt(r.excess)} — 🎯 Зорилтот, 🛡️ Эрсдэлийн санд хуваагдлаа!`);
+  if (r.income > goal) m.push(`🎉 Зорилтоос ${fmt(r.excess)} илүү орлоготой байна!`);
   if (r.income >= goal) m.push(`🏆 ${sar} ${goalName()} биелсэн! Гайхалтай!`);
   else if (r.income > 0) m.push(`💪 Зорилт хүртэл ${fmt(goal - r.income)} л үлдлээ`);
   else m.push('🌅 Шинэ сар — эхний орлогоо бүртгээрэй');
@@ -2505,7 +2606,7 @@ function setView(v, scroll = true) {
   }
   renderTitle();
   syncEntry();
-  if (v === 'ach') renderCoins();
+  if (v === 'home') renderCoins();
   if (v === 'history') showPickedMonth();
   pinChat();
   ensureMusic();
@@ -2568,7 +2669,10 @@ function wireGlobal() {
   const taskSheet = $('#task-sheet');
   taskSheet.addEventListener('click', (e) => { if (e.target === taskSheet || e.target.closest('[data-close]')) taskSheet.close(); });
   wireChat();
-  addEventListener('hashchange', () => setView(location.hash.slice(1) || 'home', false));
+  addEventListener('hashchange', () => {
+    if (inviteFromHash(location.hash)) { location.reload(); return; } // нээлттэй апп дээр урилгын линк дарсан
+    setView(location.hash.slice(1) || 'home', false);
+  });
   $('#fab').addEventListener('click', openTxSheet);
   $('#who').addEventListener('click', () => setView('more'));
   $('#music-btn').addEventListener('click', playNext);
@@ -2667,11 +2771,14 @@ function wireGlobal() {
       await flushChatRead();
       await S.store.signOut();
       S.me = null;
-      S.inviteCode = null;
+      S.invite = null;
       S.ready = false;
       showLogin();
     }
     if (e.target.closest('#invite-create')) return createInvite();
+    if (e.target.closest('#invite-share')) return shareInvite();
+    if (e.target.closest('[data-edit-rule]')) return openRuleSheet();
+    if (e.target.closest('[data-edit-split]')) return sourceOf(S.q.cat).alloc ? openTypeSheet(S.q.cat) : openRuleSheet();
     if (e.target.closest('#invite-copy')) return copyInvite();
   });
 
@@ -2756,7 +2863,7 @@ async function confirmDeleteAccount() {
   try {
     await S.store.deleteAccount();
     S.me = null;
-    S.inviteCode = null;
+    S.invite = null;
     S.ready = false;
     showLogin();
     const note = document.createElement('p');
@@ -2856,9 +2963,8 @@ async function createInvite() {
   btn.disabled = true;
   try {
     const data = await S.store.createInvite();
-    S.inviteCode = data?.code || '';
+    saveSentInvite(S.store.householdId, data, (S.store.admins || []).length);
     renderMore();
-    toast('🔗 Урилгын код бэлэн. 7 хоног, нэг удаа.');
   } catch (err) {
     toast(`⚠️ ${err.message}`, { kind: 'err', ms: 6000 });
     btn.disabled = false;
@@ -2866,12 +2972,25 @@ async function createInvite() {
 }
 
 async function copyInvite() {
-  if (!S.inviteCode) return;
+  if (!S.invite) return;
   try {
-    await navigator.clipboard.writeText(S.inviteCode);
+    await navigator.clipboard.writeText(S.invite.code);
     toast('📋 Код хуулагдлаа');
   } catch {
-    toast(S.inviteCode, { ms: 6000 });
+    toast(S.invite.code, { ms: 6000 });
+  }
+}
+
+/** Утасны "Хуваалцах" цонхоор линк, кодыг явуулна. Байхгүй бол бүтэн текстийг хуулна. */
+async function shareInvite() {
+  if (!S.invite) return;
+  const text = inviteText(S.invite.code, location.origin + location.pathname, S.store.household?.name);
+  try {
+    if (navigator.share) { await navigator.share({ text }); return; }
+    await navigator.clipboard.writeText(text);
+    toast('📋 Урилга хуулагдлаа. Чатаар явуулаарай.');
+  } catch (err) {
+    if (err?.name !== 'AbortError') toast(`Код: ${S.invite.code}`, { ms: 6000 });
   }
 }
 
