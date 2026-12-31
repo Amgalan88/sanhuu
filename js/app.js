@@ -38,6 +38,7 @@ import { downloadFiles, exportFiles } from './export.js';
 import { canConfirmDelete, renderDataSettings } from './account.js';
 import { fabHidden } from './fab.js';
 import { isKnownDevice, rememberDevice, renderWelcome, welcomeAllowed, welcomePrice } from './welcome.js';
+import { startTour, tourSeen } from './tour.js';
 import { icon, paintIcons } from './icons.js';
 import {
   clearChallenge, detectSmsDevice, formatCountdown, loadChallenge, normalizeMnPhone, passwordError,
@@ -845,9 +846,20 @@ async function enterApp() {
   }
   try {
     await reload();
+    setTimeout(firstTour, 900);
   } catch (e) {
     toast(`⚠️ Өгөгдөл ачаалж чадсангүй: ${e.message}`, { kind: 'err', ms: 6000 });
   }
+}
+
+// Заавар анх нэг удаа өөрөө гарна. Хүн юм хийж эхэлсэн бол саад болохгүй, дараагийн нээлтэд гарна.
+function firstTour() {
+  const busy = $('#app').hidden || S.view !== 'home' || document.body.classList.contains('entry')
+    || document.querySelector('dialog[open], .celebrate');
+  if (!tourSeen() && !busy) openTour('home');
+}
+function openTour(back) {
+  startTour({ setView: (v) => setView(v, false), onClose: () => setView(back) });
 }
 
 // ============================================================
@@ -3047,6 +3059,7 @@ function closeTxSheet() {
 }
 
 function wireGlobal() {
+  $('#tour-open').addEventListener('click', () => openTour('more'));
   $$('[data-go]').forEach((b) => b.addEventListener('click', () => setView(b.dataset.go)));
   const taskSheet = $('#task-sheet');
   taskSheet.addEventListener('click', (e) => { if (e.target === taskSheet || e.target.closest('[data-close]')) taskSheet.close(); });

@@ -125,6 +125,7 @@ test('дэлгэц: зарлагын төрөл, данс нэмээд шууд 
   const errors = [];
   try {
     const page = await browser.newPage();
+    await page.evaluateOnNewDocument(() => { try { localStorage.setItem('sanhuu-tour', '1'); } catch { /* about:blank */ } }); // заавар товчнуудыг халхлахгүй
     await page.setViewport({ width: 390, height: 844 });
     await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
     page.on('pageerror', (e) => errors.push(e.message));

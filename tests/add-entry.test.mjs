@@ -37,6 +37,7 @@ test('logged-in household owner sees the inline add form on Home and saves throu
   });
   try {
     const page = await browser.newPage();
+    await page.evaluateOnNewDocument(() => { try { localStorage.setItem('sanhuu-tour', '1'); } catch { /* about:blank */ } }); // заавар товчнуудыг халхлахгүй
     page.on('pageerror', (err) => pageErrors.push(err.message));
     page.on('console', (msg) => {
       const text = msg.text();
@@ -164,6 +165,32 @@ test('income can go straight into one account instead of being split', async () 
     await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
     await page.goto(server.url, { waitUntil: 'domcontentloaded', timeout: 20000 });
     await page.waitForFunction(() => document.querySelector('#app') && !document.querySelector('#app').hidden && document.body.dataset.view === 'home', { timeout: 15000 });
+    // Заавар анх нэг удаа өөрөө гарна: алхам бүр тодруулсан хэсгээ халхлахгүй, алгасаж болно
+    await page.waitForSelector('dialog.tour[open]', { timeout: 8000 });
+    const titles = [];
+    for (;;) {
+      await new Promise((r) => setTimeout(r, 320));
+      const st = await page.evaluate(() => {
+        const at = (q) => document.querySelector(q).getBoundingClientRect();
+        const [n, all] = document.querySelector('.tour-count').textContent.split('/').map(Number);
+        const spot = at('.tour-spot');
+        const tip = at('.tour-tip');
+        return { n, all, title: document.querySelector('#tour-title').textContent, clear: tip.top >= spot.bottom || tip.bottom <= spot.top, inside: tip.top >= 0 && tip.bottom <= innerHeight };
+      });
+      assert.ok(st.clear && st.inside, `tour step: ${JSON.stringify(st)}`);
+      titles.push(st.title);
+      await page.click('.tour-next');
+      if (st.n === st.all) break;
+    }
+    assert.ok(titles.length >= 5, titles.join(', '));
+    await page.waitForFunction(() => !document.querySelector('.tour') && document.body.dataset.view === 'home' && scrollY === 0);
+    await page.evaluate(() => document.querySelector('#tour-open').click());
+    await page.waitForSelector('dialog.tour[open]');
+    await page.click('.tour-skip');
+    await page.waitForFunction(() => !document.querySelector('.tour') && document.body.dataset.view === 'more');
+    assert.equal(await page.evaluate(() => localStorage.getItem('sanhuu-tour')), '1', 'the tour does not come back by itself');
+    await page.evaluate(() => document.querySelector('.tabbar [data-go="home"]').click());
+    await page.waitForFunction(() => document.body.dataset.view === 'home' && scrollY === 0);
     const cheer = await page.evaluate(() => {
       const box = document.querySelector('#ticker').getBoundingClientRect();
       const form = document.querySelector('#quick-home').getBoundingClientRect();

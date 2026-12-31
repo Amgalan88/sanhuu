@@ -160,6 +160,7 @@ async function withPage(hash, run) {
   });
   try {
     const page = await browser.newPage();
+    await page.evaluateOnNewDocument(() => { try { localStorage.setItem('sanhuu-tour', '1'); } catch { /* about:blank */ } }); // заавар товчнуудыг халхлахгүй
     page.on('pageerror', (err) => pageErrors.push(err.message));
     await page.setRequestInterception(true);
     page.on('request', (req) => {
