@@ -5,13 +5,14 @@
 // Интерфэйс: init() → me|null, signIn(), signOut(), loadAll(), add(kind, fields),
 // remove(kind, row, action), restore(kind, row), addAchievement(fields, images{full,thumb}),
 // setAvatar(blob|null), markDone(income, items), undoDone(income, rows),
-// saveIncomeType({ key, name, emoji, alloc }),
+// saveIncomeType({ key, name, emoji, alloc, archived? }), saveItem({ kind, key, name, emoji, archived }, isNew),
 // sendMessage(body), markChatRead(at),
 // savePushSubscription(), deletePushSubscription(), testPush(), subscribe(cb)
 // kind: 'income' | 'expense' | 'achievement'
 // transfers: орлогын хуваарилалтыг дансанд байршуулсан тэмдэглэл { income_id, account, amount }
 
-import { describe, sourceOf, allocLabel, cleanAlloc, monthLabel, withRule } from './finance.js';
+import { describe, INCOME_SOURCES, isCustomKey, allocLabel, cleanAlloc, monthLabel, withRule } from './finance.js';
+import { ITEM_TEXT } from './items.js';
 import { cleanBody } from './chat.js';
 import { blobToDataURL } from './image.js';
 import { normalizeMnPhone, phoneAuthError } from './phone-auth.js';
@@ -27,7 +28,15 @@ const SIGN_TTL = 60 * 60 * 24;
 const thumbOf = (path) => path.replace(/\.jpg$/, '_t.jpg'); // жижиг хувилбар: <id>_t.jpg
 const nowISO = () => new Date().toISOString();
 const PUSH_VERB = { add: 'нэмлээ', delete: 'устгалаа', undo: 'буцаалаа', restore: 'сэргээлээ', done: 'байршууллаа', edit: 'өөрчиллөө' };
-const typeText = (t) => `⚙️ Орлогын төрөл: ${sourceOf(t.key).emoji} ${sourceOf(t.key).name} → ${t.emoji} ${t.name} · ${allocLabel(t.alloc)}`;
+const typeText = (t) => {
+  if (t.archived) return `⚙️ Орлогын төрөл хассан: ${t.emoji} ${t.name}`;
+  const old = INCOME_SOURCES.find((s) => s.key === t.key);
+  return `⚙️ ${old ? `Орлогын төрөл: ${old.emoji} ${old.name} →` : 'Шинэ орлогын төрөл:'} ${t.emoji} ${t.name} · ${allocLabel(t.alloc)}`;
+};
+const itemText = (t, isNew) => `⚙️ ${isNew ? 'Шинэ ' : ''}${isNew ? ITEM_TEXT[t.kind].log.toLowerCase() : ITEM_TEXT[t.kind].log}${t.archived ? ' хассан' : ''}: ${t.emoji} ${t.name}`;
+// Шинэ түлхүүрийг хуучин CHECK татгалзана (23514), archived багана байхгүй (PGRST204, 42703)
+const oldSchema = (error) => ['23514', '42703', 'PGRST204', 'PGRST205', '42P01'].includes(error?.code);
+const ITEMS_MISSING = 'Нэмэх тохиргоо серверт хараахан нэмэгдээгүй байна';
 const ruleText = (from, alloc) => `⚙️ Орлогын хуваарилалт: ${allocLabel(alloc)} · ${monthLabel(from)}аас`;
 const missingTable = (error) => error?.code === 'PGRST205' || error?.code === '42P01';
 const missingGoalColumn = (error) => {
@@ -216,6 +225,8 @@ export class SupabaseStore {
       incomes: stamp(data.incomes),
       expenses: stamp(data.expenses),
       transfers: stamp(data.transfers),
+      items: stamp(data.items),
+      incomeTypes: stamp(data.incomeTypes),
     });
   }
 
@@ -243,8 +254,9 @@ export class SupabaseStore {
     if (this.channel) this.sb.removeChannel(this.channel);
     if (this.transferChannel) this.sb.removeChannel(this.transferChannel);
     if (this.typesChannel) this.sb.removeChannel(this.typesChannel);
+    if (this.itemsChannel) this.sb.removeChannel(this.itemsChannel);
     if (this.chatChannel) this.sb.removeChannel(this.chatChannel);
-    this.channel = this.transferChannel = this.typesChannel = this.chatChannel = null;
+    this.channel = this.transferChannel = this.typesChannel = this.itemsChannel = this.chatChannel = null;
     await this.sb.auth.signOut();
     this.me = null;
     this.admins = [];
@@ -407,7 +419,7 @@ export class SupabaseStore {
 
   async loadAll() {
     this.#requireHousehold();
-    const [incomes, expenses, audit, achievements, transfers, incomeTypes, messages, chatRead] = await Promise.all([
+    const [incomes, expenses, audit, achievements, transfers, incomeTypes, items, messages, chatRead] = await Promise.all([
       this.#fetchAll('incomes'),
       this.#fetchAll('expenses'),
       this.sb.from('audit_log').select('*').eq('household_id', this.householdId).eq('mock', false)
@@ -416,14 +428,15 @@ export class SupabaseStore {
       this.#fetchAchievements(),
       this.#fetchTransfers(),
       this.#fetchIncomeTypes(),
+      this.#fetchItems(),
       this.#fetchMessages(),
       this.#fetchChatRead(),
       this.#loadAdmins(), // профайл зураг, гишүүд шинэчлэгдсэн байж болно
     ]);
     return {
-      incomes, expenses, audit, achievements, transfers, incomeTypes, messages, chatRead,
+      incomes, expenses, audit, achievements, transfers, incomeTypes, items, messages, chatRead,
       achievementsMissing: this.achievementsMissing, transfersMissing: this.transfersMissing,
-      incomeTypesMissing: this.incomeTypesMissing, messagesMissing: this.messagesMissing,
+      incomeTypesMissing: this.incomeTypesMissing, itemsMissing: this.itemsMissing, messagesMissing: this.messagesMissing,
     };
   }
 
@@ -498,8 +511,29 @@ export class SupabaseStore {
     this.#requireHousehold();
     const row = { ...t, household_id: this.householdId, updated_by: this.me.user_id, updated_at: nowISO() };
     const { data, error } = await this.sb.from('income_types').upsert(row, { onConflict: 'household_id,key' }).select().single();
-    if (error) throw error;
+    if (error) throw isCustomKey(t.key) && oldSchema(error) ? new Error(ITEMS_MISSING) : error;
     await this.#audit('edit', text);
+    return data;
+  }
+
+  // household_items хүснэгт үүсээгүй бол анхны данс, төрлөөр ажиллана.
+  // Бусад алдааг нуухгүй: нэмсэн данс уншигдаагүй байхад үлдэгдэл буруу харагдана.
+  async #fetchItems() {
+    const { data, error } = await this.sb.from('household_items').select('*').eq('household_id', this.householdId);
+    this.itemsMissing = missingTable(error);
+    if (error && !this.itemsMissing) throw error;
+    return data || [];
+  }
+
+  async saveItem(t, isNew) {
+    this.#requireHousehold();
+    const row = { name: t.name, emoji: t.emoji, archived: !!t.archived, updated_by: this.me.user_id, updated_at: nowISO() };
+    const table = this.sb.from('household_items');
+    const { data, error } = await (isNew
+      ? table.insert({ ...row, kind: t.kind, key: t.key, household_id: this.householdId })
+      : table.update(row).eq('household_id', this.householdId).eq('key', t.key)).select().single();
+    if (error) throw missingTable(error) ? new Error(ITEMS_MISSING) : error;
+    await this.#audit('edit', itemText(t, isNew));
     return data;
   }
 
@@ -706,6 +740,10 @@ export class SupabaseStore {
     this.typesChannel = this.sb.channel(`hh-${hid}-income-types`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'income_types', filter }, change)
       .subscribe();
+    if (this.itemsChannel) this.sb.removeChannel(this.itemsChannel);
+    this.itemsChannel = this.sb.channel(`hh-${hid}-items`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'household_items', filter }, change)
+      .subscribe();
     // Тусдаа суваг: chat.sql ажиллуулаагүй үед бусад өгөгдлийн шууд шинэчлэлт эвдрэхгүй.
     if (this.chatChannel) this.sb.removeChannel(this.chatChannel);
     this.chatChannel = this.sb.channel(`hh-${hid}-chat`)
@@ -740,7 +778,7 @@ export class LocalStore {
   #read() {
     let db = null;
     try { db = JSON.parse(localStorage.getItem(DB_KEY)); } catch { /* эвдэрсэн эсвэл хандах эрхгүй */ }
-    db = { incomes: [], expenses: [], audit: [], achievements: [], transfers: [], incomeTypes: [], messages: [], chatReads: {}, avatars: {}, ...(db || {}) };
+    db = { incomes: [], expenses: [], audit: [], achievements: [], transfers: [], incomeTypes: [], items: [], messages: [], chatReads: {}, avatars: {}, ...(db || {}) };
     // Профайл зургийг админ бүрт холбоно
     this.admins = this.base.map((a) => ({ ...a, avatar_url: db.avatars[a.user_id] || null }));
     if (this.me) this.me = this.admins.find((a) => a.user_id === this.me.user_id);
@@ -799,6 +837,8 @@ export class LocalStore {
       incomes: stamp(data.incomes),
       expenses: stamp(data.expenses),
       transfers: stamp(data.transfers),
+      items: stamp(data.items),
+      incomeTypes: stamp(data.incomeTypes),
     });
   }
 
@@ -842,6 +882,8 @@ export class LocalStore {
       transfersMissing: false,
       incomeTypes: db.incomeTypes,
       incomeTypesMissing: false,
+      items: db.items,
+      itemsMissing: false,
       messages: db.messages,
       chatRead: db.chatReads[this.me.user_id] || null,
       messagesMissing: false,
@@ -928,9 +970,20 @@ export class LocalStore {
   async saveIncomeType(t) {
     const text = typeText(t);
     return this.#mutate((db) => {
-      const row = { ...t, updated_by: this.me.user_id, updated_at: nowISO() };
+      const old = db.incomeTypes.find((x) => x.key === t.key);
+      const row = { created_at: nowISO(), ...old, ...t, updated_by: this.me.user_id, updated_at: nowISO() };
       db.incomeTypes = [...db.incomeTypes.filter((x) => x.key !== t.key), row];
       this.#audit(db, 'edit', text);
+      return row;
+    });
+  }
+
+  async saveItem(t, isNew) {
+    return this.#mutate((db) => {
+      const old = db.items.find((x) => x.key === t.key);
+      const row = { created_at: nowISO(), ...old, ...t, updated_by: this.me.user_id, updated_at: nowISO() };
+      db.items = [...db.items.filter((x) => x.key !== t.key), row];
+      this.#audit(db, 'edit', itemText(t, isNew));
       return row;
     });
   }

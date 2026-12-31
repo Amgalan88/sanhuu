@@ -442,3 +442,66 @@ begin
 end
 $alloc_member$;
 reset role;
+
+-- Custom accounts and types: any member adds them for their own household only.
+set role authenticated;
+select set_config('request.jwt.claim.sub', 'a1111111-1111-4111-8111-111111111111', false);
+do $items_a$
+declare
+  other uuid;
+  n int;
+begin
+  select hid into other from iso_hh where who = 'B';
+  insert into public.household_items (kind, key, name, emoji, updated_by)
+  values ('account', 'c_carcar01', 'Машин', '🚗', auth.uid()), ('category', 'c_coffee01', 'Кофе', '☕', auth.uid());
+  insert into public.income_types (key, name, emoji, updated_by) values ('c_rent0001', 'Түрээс', '🏠', auth.uid());
+  insert into public.incomes (id, amount, source, note, created_by, alloc)
+  values ('a1000000-0000-4000-8000-0000000000a9', 500, 'c_rent0001', 'rent', auth.uid(), '{"c_carcar01":100}');
+  insert into public.expenses (amount, category, account, note, created_by) values (50, 'c_coffee01', 'c_carcar01', 'custom', auth.uid());
+  insert into public.transfers (income_id, account, amount, created_by)
+  values ('a1000000-0000-4000-8000-0000000000a9', 'c_carcar01', 500, auth.uid());
+  update public.household_items set name = 'Шинэ машин', updated_by = auth.uid() where key = 'c_carcar01';
+  get diagnostics n = row_count;
+  if n <> 1 then raise exception 'member cannot rename their own account'; end if;
+
+  begin
+    insert into public.household_items (household_id, kind, key, name, emoji, updated_by)
+    values (other, 'account', 'c_hacked01', 'x', '🚗', auth.uid());
+    raise exception 'A added an account to B';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    insert into public.household_items (kind, key, name, emoji, updated_by) values ('account', 'goal', 'x', '🚗', auth.uid());
+    raise exception 'a built-in key was accepted as a custom account';
+  exception when check_violation then null;
+  end;
+  begin
+    insert into public.expenses (amount, category, note, created_by) values (1, 'nonsense', 'x', auth.uid());
+    raise exception 'an unknown category was accepted';
+  exception when check_violation then null;
+  end;
+  begin
+    update public.household_items set key = 'c_other001';
+    raise exception 'the key of a custom account was changed';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    delete from public.household_items;
+    raise exception 'a custom account was deleted';
+  exception when insufficient_privilege then null;
+  end;
+end
+$items_a$;
+
+select set_config('request.jwt.claim.sub', 'b2222222-2222-4222-8222-222222222222', false);
+do $items_b$
+declare
+  n int;
+begin
+  if exists (select 1 from public.household_items) then raise exception 'B sees the custom accounts of A'; end if;
+  update public.household_items set name = 'x', updated_by = auth.uid();
+  get diagnostics n = row_count;
+  if n <> 0 then raise exception 'B renamed the account of A'; end if;
+end
+$items_b$;
+reset role;

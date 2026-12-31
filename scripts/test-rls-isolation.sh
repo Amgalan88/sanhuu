@@ -22,6 +22,9 @@ run tests/sql/00_stub.sql
 for f in supabase/migrations/*.sql; do
   run "$f"
 done
+# README-д дахин ажиллуулж болно гэсэн миграциуд
+run supabase/migrations/20261231120000_household_alloc_rules.sql
+run supabase/migrations/20261231140000_custom_items.sql
 run tests/sql/60_isolation.sql
 
 echo "household isolation: ok"

@@ -3,8 +3,9 @@ import {
   buildLedger, emptyMonth, monthKey, addMonths, monthLabel, todayISO, spendLevel,
   fmt, fmtNum, fmtShort, fmtSigned, incomeSplits, MINUS, parseAmount, describe,
   applyIncomeTypes, cleanAlloc, splitByPct, allocLabel, DEFAULT_SOURCES, accountKey, MERGED_INTO, ruleFor, cleanRules,
-  directAlloc, directAccount, dailyAllowance,
+  directAlloc, directAccount, dailyAllowance, applyCustomItems, activeOf, isCustomKey,
 } from './finance.js';
+import { ITEM_ICONS, ITEM_TEXT, newItemKey, cleanName, itemError, roomError, archiveAccountError } from './items.js';
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 import { SupabaseStore, LocalStore, uuid } from './store.js';
 import { sampleTween, retargetTween } from './anim.js';
@@ -51,7 +52,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const pct = (a, b) => (b > 0 ? Math.max(0, Math.min(100, (a / b) * 100)) : 0);
 const signed = (n) => (n > 0 ? `+${fmt(n)}` : fmt(n));
-const ACC = Object.fromEntries(ACCOUNTS.map((a) => [a.key, a]));
+let ACC = Object.fromEntries(ACCOUNTS.map((a) => [a.key, a])); // нэмсэн данстай хамт applyTypes шинэчилнэ
 
 const EXPENSE_CHIPS = [5_000, 10_000, 20_000, 50_000, 100_000];
 const INCOME_CHIPS = [50_000, 100_000, 500_000, 1_000_000];
@@ -94,6 +95,9 @@ const S = {
   invite: null,           // явуулсан, хараахан ашиглагдаагүй урилга { code, expires_at }
   incomeTypes: [],        // орлогын төрлийн тохиргоо { key, name, emoji, alloc, updated_by, updated_at }
   incomeTypesMissing: false,
+  items: [],              // өрхийн нэмсэн данс, зарлагын төрөл { kind, key, name, emoji, archived }
+  itemsMissing: false,
+  itemEdit: null,         // нэмж/засаж буй данс, зарлагын төрөл (цонх)
   typeEdit: null,         // засаж буй төрөл (цонх)
   ach: { emoji: '🏆', blob: null },
   transfers: [],          // байршуулсан хуваарилалт { income_id, account, amount }
@@ -683,6 +687,7 @@ async function enterApp() {
     wireGlobal();
     wireAchievements();
     wireIncomeTypes();
+    wireItems();
     setView(location.hash.slice(1) || 'home', false);
     startTicker();
   }
@@ -727,12 +732,19 @@ function scheduleReload(ms = 300) {
   reloadTimer = setTimeout(() => reload().catch((e) => console.warn(e)), ms);
 }
 
+// Харуулах дансууд: хассан данс зөвхөн тухайн сард дүнтэй бол үлдэнэ
+const shownAccounts = (r) => ACCOUNTS.filter((a) => !a.archived || r.balances[a.key] || r.alloc[a.key] || r.withdrawn[a.key]);
+const toLow = (a) => (a.custom ? a.to : a.to.toLowerCase());
+
 // Орлогын төрлийн нэр, хуваарилалтыг хэрэглэнэ; өөрчлөгдсөн бол хурдан бүртгэлийн товчнуудыг шинэчилнэ
 let typesSig = '';
 function applyTypes() {
+  applyCustomItems(S.items); // эхэлж: орлогын төрлийн хувь нэмсэн дансыг мэддэг байх ёстой
   applyIncomeTypes(S.incomeTypes);
-  const sig = JSON.stringify(INCOME_SOURCES);
-  if (sig !== typesSig) { typesSig = sig; renderQuickControls(); }
+  ACC = Object.fromEntries(ACCOUNTS.map((a) => [a.key, a]));
+  for (const a of ACCOUNTS) if (a.custom) document.documentElement.style.setProperty(`--acc-${a.key}`, `var(--acc-x${a.tone})`);
+  const sig = JSON.stringify([ACCOUNTS, EXPENSE_CATEGORIES, INCOME_SOURCES]);
+  if (sig !== typesSig) { typesSig = sig; renderQuickControls(); updateQuick(); }
 }
 
 function recompute() {
@@ -803,6 +815,7 @@ function buildQuick() {
   $('#cats').addEventListener('click', (e) => {
     const b = e.target.closest('button');
     if (!b) return;
+    if (b.dataset.newItem) { openNewItem(b.dataset.newItem, true); return; }
     S.q.cat = b.dataset.cat;
     updateQuick();
   });
@@ -864,12 +877,12 @@ function renderQuickControls() {
       + '<button type="button" class="chip reset" data-add="reset" aria-label="Тэглэх">↺</button>'
     : INCOME_CHIPS.map((n) => `<button type="button" class="chip pos" data-add="${n}">+${fmtNum(n)}</button>`).join('')
       + '<button type="button" class="chip reset" data-add="reset" aria-label="Тэглэх">↺</button>';
-  const list = isExp ? EXPENSE_CATEGORIES : INCOME_SOURCES;
+  const list = activeOf(isExp ? EXPENSE_CATEGORIES : INCOME_SOURCES);
   const theme = getTheme();
   $('#cats').innerHTML = list.map((c) => `
     <button type="button" class="cat" data-cat="${c.key}" aria-pressed="false"${isExp ? ` style="${categoryStyle(c.key, theme)}"` : ''}>
       <span class="e">${c.emoji}</span>${esc(c.short || c.name)}
-    </button>`).join('');
+    </button>`).join('') + newItemTile(isExp ? 'category' : 'source', list.length % 4 === 0);
   // Зарлагыг аль данснаас гаргах: өрх (үндсэн), 🎯 зорилтот эсвэл 🛡️ эрсдэлийн сан.
   // Орлогыг: 📐 хуваарилах (үндсэн) эсвэл аль нэг дансанд шууд.
   const accBtn = (key, label, color) => `<button type="button" class="acc" data-acc="${key}" style="--c:${color}" aria-pressed="false">${label}</button>`;
@@ -877,8 +890,11 @@ function renderQuickControls() {
   $('#accs').setAttribute('aria-label', ask);
   $('#accs').innerHTML = `<span class="accs-label">${ask}</span>`
     + (isExp ? '' : accBtn('split', 'Хуваах', 'var(--gold-fill)'))
-    + ACCOUNTS.map((a) => accBtn(a.key, esc(a.short), a.color)).join('');
+    + activeOf(ACCOUNTS).map((a) => accBtn(a.key, esc(a.short), a.color)).join('');
 }
+
+// solo: мөр яг дүүрсэн бол шинэ мөрийг том дугуйгаар эзлэхгүй, намхан товч болно
+const newItemTile = (kind, solo = false) => `<button type="button" class="cat cat-new${solo ? ' solo' : ''}" data-new-item="${kind}" aria-label="${ITEM_TEXT[kind].add} нэмэх"><span class="e">${icon('plus')}</span>Нэмэх</button>`;
 
 function updateQuick() {
   const { kind, amount, cat, acc } = S.q;
@@ -950,7 +966,7 @@ function updateQuick() {
     head = [`${direct.name}: ${amount ? 'хадгалсны дараа' : 'одоо'}`, now + amount];
     text = amount
       ? `${direct.to} шууд ${fmtSigned(amount, 'income')} орж, ${fmt(now + amount)} болно`
-      : `Хуваарилахгүй, бүтнээрээ ${direct.to.toLowerCase()} орно`;
+      : `Хуваарилахгүй, бүтнээрээ ${toLow(direct)} орно`;
     cls = amount ? 'ok' : '';
   } else if (cat && sourceOf(cat).alloc) {
     const s = sourceOf(cat);
@@ -989,8 +1005,8 @@ function updateQuick() {
 /** Зорилтоос илүү орлого хаашаа орох вэ (тухайн сарын хувиас хамаарна) */
 function excessText(month) {
   const to = SAVING_KEYS.filter((k) => ruleFor(month, allocRules())[k]);
-  return to.length > 1 ? 'Илүүг нь Зорилтот, Эрсдэлийн санд хувааж хийнэ.'
-    : `Илүү нь ${ACC[to[0] || 'household'].to.toLowerCase()} орно.`;
+  return to.length > 1 ? `Илүүг нь ${to.map((k) => ACC[k].name).join(', ')} дансуудад хувааж хийнэ.`
+    : `Илүү нь ${toLow(ACC[to[0] || 'household'])} орно.`;
 }
 
 /** Орлого хуваахад данс бүрт яг хэд орох вэ: дэвтэртэй ижил дүрмээр бодно */
@@ -1003,7 +1019,7 @@ function renderSplit(q) {
   const share = (k) => (parts[k] / q.amount) * 100;
   box.innerHTML = `
     <div class="split-bar" aria-hidden="true">${ACCOUNTS.filter((a) => parts[a.key]).map((a) => `<i style="width:${share(a.key)}%;background:var(--acc-${a.key})"></i>`).join('')}</div>
-    <ul>${ACCOUNTS.filter((a) => parts[a.key]).map((a) => `<li style="--c:var(--acc-${a.key})"><span>${a.name} <small>${Math.round(share(a.key))}%</small></span><b class="num">${fmt(parts[a.key])}</b></li>`).join('')}</ul>
+    <ul>${ACCOUNTS.filter((a) => parts[a.key]).map((a) => `<li style="--c:var(--acc-${a.key})"><span>${esc(a.name)} <small>${Math.round(share(a.key))}%</small></span><b class="num">${fmt(parts[a.key])}</b></li>`).join('')}</ul>
     ${row.alloc || canManageHousehold() ? '<button type="button" class="linkish" data-edit-split>Хувь өөрчлөх</button>' : ''}`;
 }
 
@@ -1297,12 +1313,12 @@ function renderSummary() {
 
     <div class="alloc" id="alloc-chart" role="img" aria-label="Орлогын хуваарилалт. ${esc(aria)}">
       <h3>Хаашаа хуваарилсан</h3>
-      ${ACCOUNTS.map((a) => {
+      ${shownAccounts(r).map((a) => {
         const amount = Math.round(shown[`n:${a.key}`] || 0);
         const width = Math.max(0, shown[`w:${a.key}`] || 0);
         const share = totalNow > 0 ? Math.round((amount / totalNow) * 100) : rule[a.key];
         return `<div class="alloc-row">
-          <div class="alloc-top"><span>${a.name} <span class="muted" data-alloc-pct="${a.key}">${share}%</span></span><b class="num" data-alloc-amt="${a.key}">${fmt(amount)}</b></div>
+          <div class="alloc-top"><span>${esc(a.name)} <span class="muted" data-alloc-pct="${a.key}">${share}%</span></span><b class="num" data-alloc-amt="${a.key}">${fmt(amount)}</b></div>
           <div class="alloc-track"><i data-acc="${a.key}" style="width:${width}%;background:var(--acc-${a.key})"></i></div>
         </div>`;
       }).join('')}
@@ -1311,8 +1327,8 @@ function renderSummary() {
     ${extra ? `<details ${open}>
       <summary>Дэлгэрэнгүй</summary>
       <ul class="kv">
-        ${SAVING_KEYS.filter((k) => r.withdrawn[k]).map((k) => line(`${ACC[k].from} гарсан`, fmtSigned(r.withdrawn[k], 'expense'))).join('')}
-        ${r.excess > 0 ? SAVING_KEYS.filter((k) => rule[k]).map((k) => line(`Илүүдлээс ${ACC[k].to.toLowerCase()}`, `+${fmt(r.std[k] - Math.floor((goal * rule[k]) / 100))}`)).join('') : ''}
+        ${SAVING_KEYS.filter((k) => r.withdrawn[k]).map((k) => line(`${esc(ACC[k].from)} гарсан`, fmtSigned(r.withdrawn[k], 'expense'))).join('')}
+        ${r.excess > 0 ? SAVING_KEYS.filter((k) => rule[k]).map((k) => line(`Илүүдлээс ${esc(toLow(ACC[k]))}`, `+${fmt(r.std[k] - Math.floor((goal * rule[k]) / 100))}`)).join('') : ''}
       </ul>
     </details>` : ''}`;
 }
@@ -1334,7 +1350,7 @@ function renderOverview() {
     <div class="bar ${lvl}" role="progressbar" aria-valuenow="${Math.round(spentPct)}" aria-valuemin="0" aria-valuemax="100" aria-label="Өрхийн зарцуулалт ${Math.round(spentPct)}%"><i style="width:${spentPct}%"></i></div>
     <div class="ov-sub"><span>${fmt(r.spent)} зарцуулсан</span><span>${Math.round(spentPct)}%</span></div>
     <div class="ov-saved">
-      ${SAVING_KEYS.map((k) => `<div style="--c:var(--acc-${k})"><small>${ACC[k].name}</small><b class="num ${r.balances[k] < 0 ? 'neg' : ''}">${fmt(r.balances[k])}</b></div>`).join('')}
+      ${shownAccounts(r).slice(1).map(({ key: k }) => `<div style="--c:var(--acc-${k})"><small>${esc(ACC[k].name)}</small><b class="num ${r.balances[k] < 0 ? 'neg' : ''}">${fmt(r.balances[k])}</b></div>`).join('')}
     </div>`;
 }
 
@@ -1428,7 +1444,7 @@ function taskRow(r, t) {
   return `
     <li class="task ${t.done ? 'done' : ''}" style="--c:var(--acc-${t.acc.key})">
       <div class="tx-main">
-        <span class="task-name">${t.acc.name}</span>
+        <span class="task-name">${esc(t.acc.name)}</span>
         <button type="button" class="task-amt num" data-copy="${t.amount}" aria-label="${fmt(t.amount)} хуулах">${fmt(t.amount)}${icon('copy')}</button>
         ${t.done ? `<span class="tx-sub">Байршуулсан · ${esc(who.name)} · ${fmtTime(t.done.created_at)}</span>`
           : t.partial ? `<span class="tx-sub">${fmt(t.partial)} аль хэдийн байршсан</span>` : ''}
@@ -1516,7 +1532,8 @@ function renderCoins() {
   if (S.coins === 'none') return;
   const r = rowOf(S.month);
   const val = (k) => (S.coinMode === 'total' ? r.balances[k] : r.alloc[k]);
-  S.coins.update(ACCOUNTS.map((a) => ({ ...a, amount: val(a.key), amountText: fmt(val(a.key)) })));
+  const list = shownAccounts(r);
+  S.coins.update(list.map((a) => ({ ...a, amount: val(a.key), amountText: list.length > 4 ? fmtShort(val(a.key)) : fmt(val(a.key)) })));
 }
 
 // ---------- Гүйлгээ ----------
@@ -1560,13 +1577,13 @@ function renderBreakdown() {
       <div class="cat-row" style="${categoryStyle(c.key, theme)}">
         <span class="e" aria-hidden="true">${c.emoji}</span>
         <div>
-          <div class="top"><span class="name">${c.name}</span><span class="num">${fmt(c.sum)}</span></div>
+          <div class="top"><span class="name">${esc(c.name)}</span><span class="num">${fmt(c.sum)}</span></div>
           <div class="bar"><i style="width:${(c.sum / max) * 100}%"></i></div>
         </div>
       </div>`).join('')}</div>
       ${by.length > 4 ? `<button type="button" class="linkish" data-all-cats aria-expanded="${S.allCats}">${S.allCats ? 'Хураах' : `Бусад ${by.length - 3} ангилал`}</button>` : ''}
       ${byAcc.length > 1 || byAcc[0]?.key !== 'household' ? `<div class="acc-split">${byAcc.map((a) => `
-        <div class="between"><span>${a.from}</span><span class="num">${fmt(a.sum)}</span></div>`).join('')}</div>` : ''}`
+        <div class="between"><span>${esc(a.from)}</span><span class="num">${fmt(a.sum)}</span></div>`).join('')}</div>` : ''}`
     : '<p class="empty">Энэ сард зарлага алга</p>'}`;
 }
 
@@ -1578,7 +1595,7 @@ function txRow(kind, r) {
   const acc = isExp ? expenseAccount(r) : 'household';
   const tag = to ? ACC[to].to : acc === 'household' ? '' : ACC[acc].from;
   const tint = isExp ? ` style="${categoryStyle(r.category, getTheme())}"` : '';
-  const sub = [r.note ? esc(c.name) : '', tag ? `<span class="acc-tag" style="--c:var(--acc-${to || acc})">${tag}</span>` : '', esc(a.name)].filter(Boolean).join(' · ');
+  const sub = [r.note ? esc(c.name) : '', tag ? `<span class="acc-tag" style="--c:var(--acc-${to || acc})">${esc(tag)}</span>` : '', esc(a.name)].filter(Boolean).join(' · ');
   return `
     <li class="tx${r.pending ? ' pending' : ''}"${tint}>
       <span class="tx-emoji${isExp ? ' cat-tint' : ''}" aria-hidden="true">${c.emoji}</span>
@@ -2021,7 +2038,6 @@ function playNext() {
 }
 
 // ---------- Орлогын төрөл (нэр, хуваарилалт) ----------
-const TYPE_EMOJIS = ['💼', '🎁', '🧑‍💻', '💵', '💰', '🏢', '🛒', '🚕', '📈', '🏠', '👩‍🏫', '🩺', '🎨', '🌾', '🐑', '🏆'];
 
 function renderIncomeTypes() {
   const box = $('#income-types');
@@ -2031,7 +2047,7 @@ function renderIncomeTypes() {
     <p class="note">Төрөл бүрийг өөрийн хувиар хувааж болно. Зөвхөн цаашид бүртгэх орлогод үйлчилнэ.</p>
     ${S.incomeTypesMissing ? '<p class="note">Орлогын төрөл одоогоор засагдахгүй.</p>' : ''}
     <ul class="list">
-      ${INCOME_SOURCES.map((s) => {
+      ${activeOf(INCOME_SOURCES).map((s) => {
         const t = S.incomeTypes.find((x) => x.key === s.key);
         const who = t?.updated_by ? adminOf(t.updated_by) : null;
         return `
@@ -2044,27 +2060,193 @@ function renderIncomeTypes() {
           <button type="button" class="btn small" data-edit-type="${s.key}">Засах</button>
         </li>`;
       }).join('')}
-    </ul>`;
+    </ul>
+    <button type="button" class="btn block" data-new-item="source">Орлогын төрөл нэмэх</button>
+    ${removedList('source', INCOME_SOURCES)}`;
 }
 
-function openTypeSheet(key) {
+// ---------- Өрхийн өөрөө нэмсэн данс, төрөл ----------
+const itemsReady = () => {
+  if (!S.itemsMissing) return true;
+  toast('Нэмэх тохиргоо серверт хараахан нэмэгдээгүй байна.', { kind: 'err', ms: 6000 });
+  return false;
+};
+
+/** Хассан зүйлс: сэргээж болно */
+function removedList(kind, list) {
+  const gone = list.filter((x) => x.archived);
+  return gone.length ? `<details><summary>Хассан (${gone.length})</summary><ul class="list">${gone.map((x) => `
+    <li class="tx"><span class="tx-emoji" aria-hidden="true">${x.emoji}</span><div class="tx-main"><div class="tx-title">${esc(x.name)}</div></div>
+      <button type="button" class="btn small" data-restore-item="${kind}:${x.key}">Сэргээх</button></li>`).join('')}</ul></details>` : '';
+}
+
+function renderItems() {
+  const r = rowOf(currentMonth());
+  const accounts = activeOf(ACCOUNTS);
+  const cats = activeOf(EXPENSE_CATEGORIES);
+  const theme = getTheme();
+  $('#sum-items').textContent = `${accounts.length} данс · ${cats.length} зарлага · ${activeOf(INCOME_SOURCES).length} орлого`;
+  $('#my-accounts').innerHTML = `
+    <h3>Данс</h3>
+    <ul class="list">${accounts.map((a) => `
+      <li class="tx">
+        <span class="tx-emoji" aria-hidden="true">${a.emoji}</span>
+        <div class="tx-main"><div class="tx-title">${esc(a.name)}</div><div class="tx-sub num">${fmt(r.balances[a.key])}</div></div>
+        ${a.custom ? `<button type="button" class="btn small" data-edit-item="account:${a.key}">Засах</button>` : ''}
+      </li>`).join('')}</ul>
+    <button type="button" class="btn block" data-new-item="account">Данс нэмэх</button>
+    ${removedList('account', ACCOUNTS)}`;
+  $('#my-cats').innerHTML = `
+    <h3>Зарлагын төрөл</h3>
+    ${cats.some((c) => c.custom) ? '<p class="note">Өөрийн нэмсэн төрөл дээрээ дарж засна.</p>' : ''}
+    <div class="cats">${cats.map((c) => {
+      const inner = `<span class="e" aria-hidden="true">${c.emoji}</span>${esc(c.short || c.name)}`;
+      const tint = `style="${categoryStyle(c.key, theme)}"`;
+      return c.custom ? `<button type="button" class="cat" data-edit-item="category:${c.key}" ${tint}>${inner}</button>` : `<div class="cat" ${tint}>${inner}</div>`;
+    }).join('')}${newItemTile('category', cats.length % 4 === 0)}</div>
+    ${removedList('category', EXPENSE_CATEGORIES)}`;
+}
+
+// pick: бүртгэлийн маягтаас нээсэн бол хадгалмагц тэр төрлийг сонгоно
+function openNewItem(kind, pick = false) {
+  if (!itemsReady()) return;
+  const full = roomError(kind);
+  if (full) { toast(full, { kind: 'info', ms: 5000 }); return; }
+  if (kind === 'source') { openTypeSheet(null, pick); return; }
+  openItemSheet({ kind, key: newItemKey(), name: '', emoji: ITEM_ICONS[kind][0], isNew: true, pick });
+}
+
+function openItemSheet(edit) {
+  S.itemEdit = edit;
+  $('#item-title').textContent = ITEM_TEXT[edit.kind][edit.isNew ? 'add' : 'edit'];
+  $('#item-name').value = edit.name;
+  $('#item-name').placeholder = ITEM_TEXT[edit.kind].hint;
+  $('#item-error').textContent = '';
+  $('#item-remove').hidden = !!edit.isNew;
+  $('#item-note').textContent = edit.kind === 'account' && edit.isNew ? 'Хуримтлалын данс болно. Орлогоос хэдэн хувь орохыг дараагийн алхамд тохируулна.' : '';
+  renderItemIcons();
+  $('#item-sheet').showModal();
+}
+
+function renderItemIcons() {
+  const e = S.itemEdit;
+  const icons = [...new Set([...ITEM_ICONS[e.kind], e.emoji])];
+  $('#item-icons').innerHTML = icons.map((x) => `<button type="button" data-item-icon="${x}" aria-pressed="${x === e.emoji}">${x}</button>`).join('');
+}
+
+/** Серверт хадгалаад дэлгэцийг шууд шинэчилнэ */
+async function storeItem(kind, fields, isNew = false) {
+  if (kind === 'source') {
+    const row = await S.store.saveIncomeType(fields);
+    S.incomeTypes = [...S.incomeTypes.filter((x) => x.key !== row.key), row];
+  } else {
+    const row = await S.store.saveItem({ kind, ...fields }, isNew);
+    S.items = [...S.items.filter((x) => x.key !== row.key), row];
+  }
+  applyTypes();
+  recompute();
+  renderAll();
+  scheduleReload(800);
+}
+
+async function saveItemSheet() {
+  const e = S.itemEdit;
+  const name = cleanName($('#item-name').value);
+  const bad = itemError(e.kind, { key: e.key, name });
+  $('#item-error').textContent = bad || '';
+  if (bad) { shake($('#item-name')); return; }
+  const btn = $('#item-save');
+  if (btn.classList.contains('busy')) return;
+  btn.classList.add('busy');
+  try {
+    await storeItem(e.kind, { key: e.key, name, emoji: e.emoji, archived: false }, e.isNew);
+    $('#item-sheet').close();
+    if (e.pick) { S.q.cat = e.key; updateQuick(); return; } // маягт дээр сонгогдсон нь харагдана
+    if (e.kind === 'account' && e.isNew && canManageHousehold() && !S.store.allocRulesMissing) { openRuleSheet(e.key); return; }
+    toast(`${e.emoji} ${name} ${e.isNew ? 'нэмлээ' : 'хадгаллаа'}`);
+  } catch (err) {
+    $('#item-error').textContent = `Хадгалж чадсангүй: ${err.message}`;
+  } finally {
+    btn.classList.remove('busy');
+  }
+}
+
+/** Хасах, сэргээх. Мөр устахгүй тул хуучин гүйлгээ нэр, icon-оо хадгална. */
+async function archiveItem(kind, key, archived) {
+  const list = { account: ACCOUNTS, category: EXPENSE_CATEGORIES, source: INCOME_SOURCES }[kind];
+  const it = list.find((x) => x.key === key);
+  const bad = archived
+    ? kind === 'account' && archiveAccountError(key, { balance: rowOf(currentMonth()).balances[key], rules: allocRules(), month: currentMonth() })
+    : roomError(kind) || itemError(kind, it);
+  if (bad) return bad;
+  try {
+    await storeItem(kind, { key, name: it.name, emoji: it.emoji, archived, ...(kind === 'source' ? { alloc: it.alloc } : {}) });
+  } catch (err) {
+    return `Хадгалж чадсангүй: ${err.message}`;
+  }
+  if (archived && S.q.cat === key) { S.q.cat = null; updateQuick(); }
+  if (archived && S.q.acc === key) { S.q.acc = S.q.kind === 'income' ? 'split' : 'household'; updateQuick(); }
+  toast(`${it.emoji} ${it.name} ${archived ? 'хаслаа. Хуучин гүйлгээ хэвээр.' : 'сэргээлээ'}`, archived ? {
+    undo: async () => { const e = await archiveItem(kind, key, false); if (e) toast(e, { kind: 'err', ms: 6000 }); },
+  } : {});
+  return null;
+}
+
+function wireItems() {
+  const sheet = $('#item-sheet');
+  sheet.addEventListener('click', async (ev) => {
+    if (ev.target === sheet || ev.target.closest('[data-close]')) { sheet.close(); return; }
+    const ic = ev.target.closest('[data-item-icon]');
+    if (ic) {
+      S.itemEdit.emoji = ic.dataset.itemIcon;
+      $$('#item-icons button').forEach((b) => b.setAttribute('aria-pressed', String(b === ic)));
+      return;
+    }
+    if (ev.target.closest('#item-remove')) {
+      const { kind, key } = S.itemEdit;
+      const bad = await archiveItem(kind, key, true);
+      if (bad) $('#item-error').textContent = bad;
+      else sheet.close();
+    }
+  });
+  $('#item-form').addEventListener('submit', (ev) => { ev.preventDefault(); saveItemSheet(); });
+  $('.view[data-view="more"]').addEventListener('click', async (ev) => {
+    const add = ev.target.closest('[data-new-item]');
+    if (add) { openNewItem(add.dataset.newItem); return; }
+    const edit = ev.target.closest('[data-edit-item]');
+    if (edit) {
+      const [kind, key] = edit.dataset.editItem.split(':');
+      const it = (kind === 'account' ? ACCOUNTS : EXPENSE_CATEGORIES).find((x) => x.key === key);
+      openItemSheet({ kind, key, name: it.name, emoji: it.emoji });
+      return;
+    }
+    const back = ev.target.closest('[data-restore-item]');
+    if (back) {
+      const bad = await archiveItem(...back.dataset.restoreItem.split(':'), false);
+      if (bad) toast(bad, { kind: 'err', ms: 6000 });
+    }
+  });
+}
+
+// key = null: шинэ төрөл
+function openTypeSheet(key, pick = false) {
   if (S.incomeTypesMissing) {
     toast('Орлогын төрөл одоогоор засагдахгүй.', { kind: 'err', ms: 6000 });
     return;
   }
-  const s = sourceOf(key);
+  const s = key ? sourceOf(key) : { name: '', emoji: ITEM_ICONS.source[3], alloc: null };
   S.typeEdit = {
-    key, emoji: s.emoji, custom: !!s.alloc,
+    key: key || newItemKey(), isNew: !key, pick, emoji: s.emoji, custom: !!s.alloc,
     pct: { ...(s.alloc || ruleFor(currentMonth(), allocRules())) },
   };
   $('#type-name').value = s.name;
-  $('#type-name').placeholder = DEFAULT_SOURCES[key].name;
+  $('#type-name').placeholder = DEFAULT_SOURCES[key]?.name || ITEM_TEXT.source.hint;
   renderTypeSheet();
   $('#type-sheet').showModal();
 }
 
 // Ерөнхий хувь: төрөл засахтай нэг цонх, зөвхөн хувь ба хэзээнээс мөрдөхийг асууна
-function openRuleSheet() {
+function openRuleSheet(fresh = null) {
   if (!canManageHousehold()) { toast('Өрхийн эзэн эсвэл админ өөрчилнө.', { kind: 'info' }); return; }
   if (S.store.allocRulesMissing) {
     toast('Хувь өөрчлөх тохиргоо серверт хараахан нэмэгдээгүй байна.', { kind: 'err', ms: 6000 });
@@ -2073,7 +2255,7 @@ function openRuleSheet() {
   const cur = currentMonth();
   // Энэ сард аль хэдийн банкаар шилжүүлсэн бол дүн нь зөрөхөөс сэргийлж дараа сараас санал болгоно
   const moved = S.incomes.some((r) => monthKey(r.date) === cur && !r.alloc && S.transfers.some((t) => t.income_id === r.id));
-  S.typeEdit = { rule: true, custom: true, when: moved ? 'next' : 'now', moved, pct: { ...ruleFor(cur, allocRules()) } };
+  S.typeEdit = { rule: true, fresh, custom: true, when: moved ? 'next' : 'now', moved, pct: { ...ruleFor(cur, allocRules()) } };
   renderTypeSheet();
   $('#type-sheet').showModal();
 }
@@ -2110,7 +2292,11 @@ function renderTypeTotals() {
 
 function renderTypeSheet() {
   const e = S.typeEdit;
-  $('#type-sheet-title').textContent = e.rule ? 'Хуваарилалтын хувь' : 'Орлогын төрөл';
+  $('#type-sheet-title').textContent = e.rule ? 'Хуваарилалтын хувь' : ITEM_TEXT.source[e.isNew ? 'add' : 'edit'];
+  $('#rule-lead').textContent = e.fresh ? `“${ACC[e.fresh].name}” нэмэгдлээ. Орлогоос хэдэн хувь орох вэ? Нийт 100 байхаар нөгөөгөөс нь хасна. Дараа ч тохируулж болно.`
+    : 'Сарын орлого зорилт хүртэл ийм хувиар хуваагдана.';
+  $('#type-remove').hidden = e.rule || e.isNew || !isCustomKey(e.key);
+  $('#type-error').textContent = '';
   ['#type-name', '#type-emojis', '#type-mode'].forEach((q) => { $(q).hidden = !!e.rule; });
   ['#rule-lead', '#rule-when'].forEach((q) => { $(q).hidden = !e.rule; });
   $$('#rule-when button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.ruleWhen === e.when)));
@@ -2118,15 +2304,15 @@ function renderTypeSheet() {
     : e.when === 'next' ? `${monthLabel(addMonths(currentMonth(), 1), false)}аас мөрдөнө. Энэ сар хэвээр.`
     : e.moved ? 'Энэ сард зарим орлогоо шилжүүлчихсэн байна. Одоо өөрчилбөл дүн нь зөрж магадгүй.'
     : 'Энэ сарын орлого шинэ хувиар дахин хуваагдана. Өнгөрсөн сарууд хэвээр.';
-  if (!e.rule) $('#type-emojis').innerHTML = TYPE_EMOJIS.map((x) => `<button type="button" data-type-emoji="${x}" aria-pressed="${x === e.emoji}">${x}</button>`).join('');
+  if (!e.rule) $('#type-emojis').innerHTML = ITEM_ICONS.source.map((x) => `<button type="button" data-type-emoji="${x}" aria-pressed="${x === e.emoji}">${x}</button>`).join('');
   $$('#type-mode button').forEach((b) => b.setAttribute('aria-pressed', String((b.dataset.typeMode === 'custom') === e.custom)));
   $('#type-pcts').hidden = !e.custom;
-  $('#type-pcts').innerHTML = e.custom ? ACCOUNTS.map((a) => `
+  $('#type-pcts').innerHTML = e.custom ? ACCOUNTS.filter((a) => !a.archived || e.pct[a.key]).map((a) => `
     <div class="pct-row" style="--c:${a.color}">
-      <span class="pct-name">${a.emoji} ${a.name}</span>
-      <button type="button" class="pct-step" data-pct-step="${a.key}:-5" aria-label="${a.name} −5%">−</button>
-      <label class="pct-in"><input type="number" inputmode="numeric" min="0" max="100" step="1" data-pct="${a.key}" value="${e.pct[a.key] ?? 0}" aria-label="${a.name} хувь"><span>%</span></label>
-      <button type="button" class="pct-step" data-pct-step="${a.key}:5" aria-label="${a.name} +5%">+</button>
+      <span class="pct-name">${a.emoji} ${esc(a.name)}</span>
+      <button type="button" class="pct-step" data-pct-step="${a.key}:-5" aria-label="${esc(a.name)} −5%">−</button>
+      <label class="pct-in"><input type="number" inputmode="numeric" min="0" max="100" step="1" data-pct="${a.key}" value="${e.pct[a.key] ?? 0}" aria-label="${esc(a.name)} хувь"><span>%</span></label>
+      <button type="button" class="pct-step" data-pct-step="${a.key}:5" aria-label="${esc(a.name)} +5%">+</button>
     </div>`).join('') + '<div id="type-total" class="type-total"></div>' : '';
   renderTypeTotals();
 }
@@ -2162,6 +2348,10 @@ function wireIncomeTypes() {
     if (em) { e.emoji = em.dataset.typeEmoji; renderTypeSheet(); return; }
     const md = ev.target.closest('[data-type-mode]');
     if (md) { e.custom = md.dataset.typeMode === 'custom'; renderTypeSheet(); return; }
+    if (ev.target.closest('#type-remove')) {
+      archiveItem('source', e.key, true).then((bad) => { if (bad) $('#type-error').textContent = bad; else sheet.close(); });
+      return;
+    }
     const wh = ev.target.closest('[data-rule-when]');
     if (wh) { e.when = wh.dataset.ruleWhen; renderTypeSheet(); return; }
     const st = ev.target.closest('[data-pct-step]');
@@ -2183,19 +2373,19 @@ function wireIncomeTypes() {
     ev.preventDefault();
     const e = S.typeEdit;
     if (e.rule) return saveRule();
-    const name = $('#type-name').value.trim().slice(0, 40) || DEFAULT_SOURCES[e.key].name;
+    const name = cleanName($('#type-name').value) || DEFAULT_SOURCES[e.key]?.name || '';
+    const bad = isCustomKey(e.key) && itemError('source', { key: e.key, name });
+    $('#type-error').textContent = bad || '';
+    if (bad) { shake($('#type-name')); return; }
     const alloc = e.custom ? cleanAlloc(e.pct) : null;
     if (e.custom && !alloc) { shake($('#type-pcts')); return; }
     const btn = $('#type-save');
     btn.classList.add('busy');
     try {
-      const row = await S.store.saveIncomeType({ key: e.key, name, emoji: e.emoji, alloc });
-      S.incomeTypes = [...S.incomeTypes.filter((x) => x.key !== e.key), row];
-      applyTypes();
+      await storeItem('source', { key: e.key, name, emoji: e.emoji, alloc });
       sheet.close();
-      renderAll();
-      toast(`✅ ${e.emoji} ${name} хадгаллаа · ${allocLabel(alloc)}`);
-      scheduleReload(800);
+      if (e.pick) { S.q.cat = e.key; updateQuick(); return; }
+      toast(`${e.emoji} ${name} хадгаллаа · ${allocLabel(alloc)}`);
     } catch (err) {
       toast(`⚠️ Хадгалж чадсангүй: ${err.message}`, { kind: 'err', ms: 6000 });
     } finally {
@@ -2205,6 +2395,9 @@ function wireIncomeTypes() {
 }
 
 // ---------- Бусад ----------
+/** Анхны 3 данс үргэлж, нэмсэн данс хувьтай бол */
+const ruleAccounts = (rule) => ACCOUNTS.filter((a) => !a.custom || rule[a.key]);
+
 function renderMore() {
   const demo = S.store.mode === 'demo';
   const dataCard = $('#data-card');
@@ -2231,6 +2424,7 @@ function renderMore() {
 
   renderNotif();
   renderMusic();
+  renderItems();
   renderIncomeTypes();
 
   const goal = goalTarget();
@@ -2238,7 +2432,7 @@ function renderMore() {
   const cur = currentMonth();
   const rule = ruleFor(cur, allocRules());
   const soon = cleanRules(allocRules()).find((r) => r.from > cur);
-  $('#sum-rules').textContent = `${ACCOUNTS.map((a) => rule[a.key]).join(' / ')} · зорилт ${goalShort()}`;
+  $('#sum-rules').textContent = `${ruleAccounts(rule).map((a) => rule[a.key]).join(' / ')} · зорилт ${goalShort()}`;
   $('#rules').innerHTML = `
     <form id="goal-form" class="goal-form">
       <label for="goal-target">Сарын орлогын зорилт</label>
@@ -2246,14 +2440,14 @@ function renderMore() {
       ${manage ? '<button type="submit" class="btn">Хадгалах</button>' : '<p class="note">Өрхийн эзэн эсвэл админ өөрчилнө.</p>'}
     </form>
     <h3>${esc(goalShort())} хүртэлх орлогыг ингэж хуваана</h3>
-    <ul class="rule-list">${ACCOUNTS.map((a) => `<li style="--c:var(--acc-${a.key})"><span>${a.name}</span><b>${rule[a.key]}%</b><span class="num muted">${fmt((goal * rule[a.key]) / 100)}</span></li>`).join('')}</ul>
-    ${soon ? `<p class="note">${monthLabel(soon.from, false)}аас: ${ACCOUNTS.map((a) => soon[a.key]).join(' / ')}</p>` : ''}
+    <ul class="rule-list">${ruleAccounts(rule).map((a) => `<li style="--c:var(--acc-${a.key})"><span>${esc(a.name)}</span><b>${rule[a.key]}%</b><span class="num muted">${fmt((goal * rule[a.key]) / 100)}</span></li>`).join('')}</ul>
+    ${soon ? `<p class="note">${monthLabel(soon.from, false)}аас: ${ruleAccounts(soon).map((a) => `${esc(a.short)} ${soon[a.key]}%`).join(' · ')}</p>` : ''}
     ${manage ? '<button type="button" class="btn block" data-edit-rule>Хувь өөрчлөх</button>' : ''}
     <details>
       <summary>Яаж тооцдог вэ</summary>
-      <p class="note"><b>Зорилтоос илүү орлого:</b> ${excessText(cur)}</p>
+      <p class="note"><b>Зорилтоос илүү орлого:</b> ${esc(excessText(cur))}</p>
       <p class="note"><b>Өрхийн данс:</b> үлдсэн мөнгө дараа сард шилжинэ. Хэтэрсэн бол дараа сараас хасагдана.</p>
-      <p class="note"><b>Зорилтот, Эрсдэлийн сан:</b> хуримтлагдана. Эндээс зарлага гаргахад зөвхөн тухайн дансаас хасагдана.</p>
+      <p class="note"><b>Бусад данс:</b> хуримтлагдана. Эндээс зарлага гаргахад зөвхөн тухайн дансаас хасагдана.</p>
       <p class="note"><b>Өөрийн хувьтай төрөл:</b> сарын зорилтод орохгүй, шууд тохируулсан хувиар хуваагдана.</p>
     </details>`;
 

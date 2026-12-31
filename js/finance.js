@@ -37,7 +37,7 @@ export const INCOME_SOURCES = [
 ];
 export const DEFAULT_SOURCES = Object.fromEntries(INCOME_SOURCES.map((s) => [s.key, { ...s }]));
 
-/** Хувийн хуваарилалт зөв эсэх: 3 данс (хуучин түлхүүрийг нэгтгэнэ), 0–100 бүхэл, нийлбэр 100. Зөв бол цэвэрлэсэн хуулбар, үгүй бол null. */
+/** Хувийн хуваарилалт зөв эсэх: бүх данс (хуучин түлхүүрийг нэгтгэнэ), 0–100 бүхэл, нийлбэр 100. Зөв бол цэвэрлэсэн хуулбар, үгүй бол null. */
 export function cleanAlloc(a) {
   if (!a || typeof a !== 'object') return null;
   const out = Object.fromEntries(ACCOUNTS.map((x) => [x.key, 0]));
@@ -53,17 +53,18 @@ export function cleanAlloc(a) {
 
 /** Тохиргооны мөрүүдийг ({ key, name, emoji, alloc }) INCOME_SOURCES-д хэрэглэнэ. Хоосон бол анхны утга. */
 export function applyIncomeTypes(rows = []) {
-  for (const s of INCOME_SOURCES) {
-    const r = rows.find((x) => x.key === s.key) || {};
-    const d = DEFAULT_SOURCES[s.key];
-    s.name = String(r.name ?? '').trim().slice(0, 40) || d.name;
-    s.emoji = r.emoji || d.emoji;
-    s.alloc = cleanAlloc(r.alloc);
-  }
+  const base = Object.values(DEFAULT_SOURCES).map((d) => {
+    const r = rows.find((x) => x.key === d.key) || {};
+    return { key: d.key, emoji: cleanEmoji(r.emoji, d.emoji), name: String(r.name ?? '').trim().slice(0, 40) || d.name, alloc: cleanAlloc(r.alloc) };
+  });
+  const own = rows.filter((r) => isCustomKey(r.key) && String(r.name ?? '').trim()).sort(byCreated).map((r) => ({
+    key: r.key, emoji: cleanEmoji(r.emoji, '💵'), name: String(r.name).trim().slice(0, 40), alloc: cleanAlloc(r.alloc), custom: true, archived: !!r.archived,
+  }));
+  INCOME_SOURCES.splice(0, INCOME_SOURCES.length, ...base.slice(0, -1), ...own, base.at(-1)); // "Бусад" үргэлж сүүлд
 }
 
 // ---------- Өрхийн ерөнхий хуваарилалтын дүрэм ----------
-// households.alloc_rules: [{ from: '2027-01', household, goal, risk }] — тухайн сараас эхлэн хүчинтэй.
+// households.alloc_rules: [{ from: '2027-01', household, goal, risk, …нэмсэн данс }] — тухайн сараас эхлэн хүчинтэй.
 // Дүрэм солиход өмнөх саруудын тооцоо хэвээр үлдэнэ. Хоосон бол анхны 60/20/20.
 export const DEFAULT_ALLOC = Object.fromEntries(ACCOUNTS.map((a) => [a.key, a.pct]));
 
@@ -78,21 +79,21 @@ export function cleanRules(rows) {
 /** Тухайн сард үйлчлэх хувь: { household, goal, risk } */
 export function ruleFor(month, rules) {
   const hit = cleanRules(rules).filter((r) => r.from <= month).at(-1);
-  return hit ? { household: hit.household, goal: hit.goal, risk: hit.risk } : DEFAULT_ALLOC;
+  return hit ? Object.fromEntries(ACCOUNTS.map((a) => [a.key, hit[a.key] || 0])) : { ...DEFAULT_ALLOC };
 }
 
 /** from сараас шинэ хувь мөрдөнө. Түүнээс хойшхи өмнөх төлөвлөгөөг орлоно, өнгөрсөн сард хүрэхгүй. */
 export function withRule(rules, from, alloc) {
   const past = cleanRules(rules).filter((r) => r.from < from);
   const now = ruleFor(from, past);
-  return ACCOUNTS.every((a) => now[a.key] === alloc[a.key]) ? past : [...past, { from, ...alloc }];
+  return ACCOUNTS.every((a) => now[a.key] === (alloc[a.key] || 0)) ? past : [...past, { from, ...alloc }];
 }
 
 /** Орлогыг хувиар хуваана: доош тоймлоод үлдэгдлийг хамгийн их хувьтай дансанд. */
 export function splitByPct(amount, pctMap) {
   const total = Math.max(0, Math.trunc(Number(amount) || 0));
-  const out = Object.fromEntries(ACCOUNTS.map((a) => [a.key, Math.floor((total * pctMap[a.key]) / 100)]));
-  const top = ACCOUNTS.reduce((b, a) => (pctMap[a.key] > pctMap[b.key] ? a : b)).key;
+  const out = Object.fromEntries(ACCOUNTS.map((a) => [a.key, Math.floor((total * (pctMap[a.key] || 0)) / 100)]));
+  const top = ACCOUNTS.reduce((b, a) => ((pctMap[a.key] || 0) > (pctMap[b.key] || 0) ? a : b)).key;
   out[top] += total - Object.values(out).reduce((x, y) => x + y, 0);
   return out;
 }
@@ -119,19 +120,62 @@ export const incomeRule = (r) => cleanAlloc(r?.alloc);
 /** Зарлагыг аль данснаас гаргасан: хуучин мөрөнд account байхгүй бол өрхийн данс. */
 export const expenseAccount = (r) => (SAVING_KEYS.includes(accountKey(r?.account)) ? accountKey(r.account) : 'household');
 
+// ---------- Өрхийн өөрөө нэмсэн данс, зарлагын төрөл ----------
+// Нэмсэн данс хуримтлалын данс шиг ажиллана: сар бүр хуримтлагдаж, зөвхөн өөрийн зарлагаар хасагдана.
+// Хассан (archived) зүйл жагсаалтад үлдэнэ — хуучин гүйлгээ, тооцоо өөрчлөгдөхгүй.
+const TONES = ['#2fa8a0', '#e87fb0', '#5b8def', '#7fb24a', '#c98a4b', '#8b97ad'];
+const BASE_ACCOUNTS = [...ACCOUNTS];
+const BASE_CATEGORIES = [...EXPENSE_CATEGORIES];
+export const isCustomKey = (k) => /^c_[a-z0-9]{8}$/.test(String(k));
+const cleanEmoji = (e, fallback) => (e && !/[<>&"'\s]/.test(e) ? String(e) : fallback);
+const byCreated = (a, b) => String(a.created_at ?? '').localeCompare(String(b.created_at ?? '')) || (a.key < b.key ? -1 : 1);
+
+/** Дансны нэрийг өгүүлбэрт залгах: "Машин данснаас", "Өрхийн данс" → "Өрхийн данснаас" */
+function accountForms(name) {
+  if (/данс$/i.test(name)) return { from: `${name}наас`, to: `${name}анд` };
+  if (/(^|\s)сан$/i.test(name)) return { from: `${name}гаас`, to: `${name}д` };
+  return { from: `${name} данснаас`, to: `${name} дансанд` };
+}
+
+/** household_items мөрүүдийг ({ kind, key, name, emoji, archived, created_at }) ACCOUNTS, EXPENSE_CATEGORIES-д нэмнэ. */
+export function applyCustomItems(rows = []) {
+  const pickKind = (kind) => rows.filter((r) => r.kind === kind && isCustomKey(r.key) && String(r.name ?? '').trim()).sort(byCreated);
+  const accounts = pickKind('account').map((r, i) => {
+    const name = String(r.name).trim().slice(0, 40);
+    return {
+      key: r.key, name, short: name, emoji: cleanEmoji(r.emoji, '🏦'), pct: 0, color: TONES[i % TONES.length], tone: (i % TONES.length) + 1,
+      ...accountForms(name), custom: true, archived: !!r.archived,
+    };
+  });
+  ACCOUNTS.splice(0, ACCOUNTS.length, ...BASE_ACCOUNTS, ...accounts);
+  SAVING_KEYS.splice(0, SAVING_KEYS.length, ...ACCOUNTS.slice(1).map((a) => a.key));
+  for (const k of Object.keys(DEFAULT_ALLOC)) delete DEFAULT_ALLOC[k];
+  for (const a of ACCOUNTS) DEFAULT_ALLOC[a.key] = a.pct;
+
+  const cats = pickKind('category').map((r) => ({
+    key: r.key, name: String(r.name).trim().slice(0, 40), emoji: cleanEmoji(r.emoji, '🧺'), custom: true, archived: !!r.archived,
+  }));
+  // "Бусад" үргэлж сүүлд: categoryOf үл таних түлхүүрийг түүн рүү буулгадаг
+  EXPENSE_CATEGORIES.splice(0, EXPENSE_CATEGORIES.length, ...BASE_CATEGORIES.slice(0, -1), ...cats, BASE_CATEGORIES.at(-1));
+}
+
+/** Сонгуулах жагсаалт: хассан зүйлгүй */
+export const activeOf = (list) => list.filter((x) => !x.archived);
+
 export const categoryOf = (key) => EXPENSE_CATEGORIES.find((c) => c.key === key) || EXPENSE_CATEGORIES.at(-1);
 export const accountOf = (key) => ACCOUNTS.find((a) => a.key === accountKey(key)) || ACCOUNTS[0];
 export const sourceOf = (key) => INCOME_SOURCES.find((c) => c.key === key) || INCOME_SOURCES.at(-1);
 
 /**
- * Сарын нийт орлогыг 3 дансанд хуваана. pct — тухайн сарын хувь (анхны утга 60 / 20 / 20).
+ * Сарын нийт орлогыг дансуудад хуваана. pct — тухайн сарын хувь (анхны утга 60 / 20 / 20).
  * target — тухайн өрхийн сарын зорилт. Өгөөгүй бол шинэ өрхийн анхны утга.
  * - Зорилт хүртэл: хувиар пропорциональ.
- * - Зорилтоос илүү: илүүдлийг хуримтлалын 2 дансанд эзлэх хувиар нь (20:20 → 50% / 50%) нэмнэ.
+ * - Зорилтоос илүү: илүүдлийг хуримтлалын дансуудад эзлэх хувиар нь (20:20 → 50% / 50%) нэмнэ.
  *   Хуримтлалын хувь 0 бол илүүдэл өрхийн дансанд үлдэнэ.
  * - Бутархайн үлдэгдэл эрсдэлийн санд; тэр 0% бол хамгийн их хувьтай дансанд.
  */
-export function allocate(total, target = TARGET, pct = DEFAULT_ALLOC) {
+export function allocate(total, target = TARGET, rule = DEFAULT_ALLOC) {
+  const pct = Object.fromEntries(ACCOUNTS.map((a) => [a.key, rule[a.key] || 0]));
   total = Math.max(0, Math.trunc(Number(total) || 0));
   const cap = Math.max(0, Math.trunc(Number(target)));
   const goal = Number.isFinite(cap) ? cap : TARGET;

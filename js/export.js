@@ -8,7 +8,7 @@ function ownRows(rows, householdId) {
 }
 
 export function buildHouseholdExport({
-  householdId, household, members, incomes, expenses, transfers, exportedAt,
+  householdId, household, members, incomes, expenses, transfers, items, incomeTypes, exportedAt,
 } = {}) {
   const keptTransfers = ownRows(transfers, householdId);
   return {
@@ -20,6 +20,9 @@ export function buildHouseholdExport({
     expenses: ownRows(expenses, householdId),
     transfers: keptTransfers,
     goals: keptTransfers.filter((row) => GOAL_ACCOUNTS.has(row.account)),
+    // Гүйлгээн дэх c_… түлхүүр ямар нэртэйг тайлна
+    items: ownRows(items, householdId),
+    incomeTypes: ownRows(incomeTypes, householdId),
   };
 }
 
@@ -47,6 +50,8 @@ export function toCsv(bundle) {
     tableCsv('expenses', bundle.expenses),
     tableCsv('transfers', bundle.transfers),
     tableCsv('goals', bundle.goals),
+    tableCsv('items', bundle.items),
+    tableCsv('income_types', bundle.incomeTypes),
   ].join('\n');
 }
 

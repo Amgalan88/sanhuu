@@ -80,7 +80,10 @@ export function contrastRatio(a, b) {
 /** Ангиллын өнгө. Үл таних түлхүүр → «Бусад», үл таних сэдэв → гэрэл. */
 export function categoryColor(key, theme = 'light') {
   const pal = CATEGORY_PALETTE[theme] || CATEGORY_PALETTE.light;
-  return pal[key] || pal.other;
+  if (pal[key]) return pal[key];
+  // Өрхийн нэмсэн төрөл: түлхүүрээрээ тогтвортой, шалгасан хосуудаас нэгийг авна
+  if (/^c_/.test(key)) return pal[CATEGORY_KEYS[[...key].reduce((n, c) => n + c.charCodeAt(0), 0) % CATEGORY_KEYS.length]];
+  return pal.other;
 }
 
 /** style="" дээр тавих CSS хувьсагч. */

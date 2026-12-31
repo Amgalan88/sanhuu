@@ -68,6 +68,7 @@ Build алхам шаардлагагүй — энгийн HTML/CSS/JS (ES modul
    | `20261115105823_phone_auth.sql` | Verify.MN-ийн түр session, `private.phone_auth_challenges`. Клиент хандахгүй. Файл прод дээрх version-той таарна (хуучин нэр `20261115190000`). Буцаалт: [supabase/rollback/20261115105823_phone_auth.sql](supabase/rollback/20261115105823_phone_auth.sql) — `auth.users`-ийг устгахгүй. |
    | `20261123110000_phone_auth_search_path.sql` | `private.phone_auth_*` helper дээр `search_path` хоосон. Прод дээр хараахан хэрэглээгүй. |
    | `20261231120000_household_alloc_rules.sql` | Орлогын ерөнхий хувийг (60/20/20) өрх бүр сараар нь тохируулна. Дахин ажиллуулж болно. Ажиллуулаагүй бол апп 60/20/20-оор хэвийн ажиллана. |
+   | `20261231140000_custom_items.sql` | Өрх өөрөө данс, зарлагын төрөл, орлогын төрөл нэмнэ (`household_items`, `income_types.archived`). Дахин ажиллуулж болно. |
 
    Хуучин файлууд (`schema.sql`, `achievements.sql`, `profile.sql`, `push.sql`, `transfers.sql`,
    `expense-accounts.sql`, `income-types.sql`, `chat.sql`) энэ түүхийн эх сурвалж. Шинэ төсөл дээр

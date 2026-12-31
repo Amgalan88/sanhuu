@@ -385,6 +385,7 @@ function mockSupabaseModule() {
     achievements: [],
     transfers: [],
     income_types: [],
+    household_items: [],
     messages: [],
     chat_reads: [],
     admins: [],

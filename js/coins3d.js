@@ -83,7 +83,14 @@ export function createCoins3D(host, { reducedMotion = false } = {}) {
     accounts.forEach((a, i) => {
       const p = piles[i];
       const n = a.amount <= 0 ? 0 : Math.max(1, Math.round((MAX_COINS * a.amount) / max));
-      p.label.innerHTML = `<b>${a.emoji} ${a.short}</b><span class="${a.amount < 0 ? 'neg' : ''}">${a.amountText}</span>`;
+      // Нэрийг хэрэглэгч бичдэг тул textContent. Олон данстай үед шошго бие биеэ халхлахгүйн тулд зөвхөн icon, дүн.
+      const name = document.createElement('b');
+      const sum = document.createElement('span');
+      name.textContent = accounts.length > 4 ? a.emoji : `${a.emoji} ${a.short}`;
+      sum.textContent = a.amountText;
+      sum.className = a.amount < 0 ? 'neg' : '';
+      p.label.classList.toggle('tight', accounts.length > 4);
+      p.label.replaceChildren(name, sum);
 
       while (p.coins.length > n) {
         const c = p.coins.pop();

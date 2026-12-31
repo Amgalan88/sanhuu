@@ -193,8 +193,13 @@
         </details>
         <section id="invite" hidden></section>
         <details class="set">
-          <summary><span class="set-i"><i data-i="split"></i></span><span><b>Орлогын хуваарилалт</b><small id="sum-rules">Сарын зорилт, хувь, орлогын төрөл</small></span><i data-i="down" class="chev"></i></summary>
+          <summary><span class="set-i"><i data-i="split"></i></span><span><b>Орлогын хуваарилалт</b><small id="sum-rules">Сарын зорилт, хувь</small></span><i data-i="down" class="chev"></i></summary>
           <section class="set-body" id="rules"></section>
+        </details>
+        <details class="set">
+          <summary><span class="set-i"><i data-i="plus"></i></span><span><b>Данс, төрөл нэмэх</b><small id="sum-items"></small></span><i data-i="down" class="chev"></i></summary>
+          <section class="set-body" id="my-accounts"></section>
+          <section class="set-body" id="my-cats"></section>
           <section class="set-body" id="income-types"></section>
         </details>
         <details class="set">
@@ -288,7 +293,25 @@
           <button type="button" data-rule-when="next">Дараа сараас</button>
         </div>
         <p id="type-note" class="note" style="margin:0"></p>
+        <p id="type-error" class="item-error" role="alert"></p>
         <button type="submit" id="type-save" class="save">Хадгалах</button>
+        <button type="button" id="type-remove" class="linkish" hidden>Жагсаалтаас хасах</button>
+      </form>
+    </dialog>
+
+    <!-- Данс, зарлагын төрөл нэмэх/засах -->
+    <dialog id="item-sheet" class="sheet" aria-labelledby="item-title">
+      <form id="item-form" novalidate>
+        <div class="sheet-head">
+          <h2 id="item-title"></h2>
+          <button type="button" class="icon-x" data-close aria-label="Хаах"><i data-i="x"></i></button>
+        </div>
+        <input class="field" id="item-name" maxlength="40" autocomplete="off" aria-label="Нэр">
+        <div class="emoji-pick" id="item-icons" role="group" aria-label="Icon сонгох"></div>
+        <p id="item-note" class="note" style="margin:0"></p>
+        <p id="item-error" class="item-error" role="alert"></p>
+        <button type="submit" id="item-save" class="save">Хадгалах</button>
+        <button type="button" id="item-remove" class="linkish" hidden>Жагсаалтаас хасах</button>
       </form>
     </dialog>
 
