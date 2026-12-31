@@ -59,7 +59,7 @@ export function renderPay(b, { test = false } = {}) {
     <div class="pay">
       <p class="pay-price"><b>${num(b.price)}₮</b><span>1 жил</span></p>
       <p class="pay-lead">${lead}</p>
-      <p class="pay-lead">Нэг өрхөд нэг төлбөр. Урилгаар нэгдсэн хүн төлөхгүй. Автоматаар дахин суутгахгүй.</p>
+      <p class="pay-lead">Нэг өрхөд нэг төлбөр. Урилгаар нэгдсэн хүн төлөхгүй. Автоматаар дахин суутгахгүй. Төлбөр буцаагдахгүй.</p>
       <button type="button" class="btn primary block" id="pay-go">Төлөх</button>
       <button type="button" class="btn block" id="pay-check">Төлсөн, шалгах</button>
       <p class="auth-wait" id="pay-note" role="status"></p>

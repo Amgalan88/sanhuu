@@ -189,6 +189,7 @@ test('дэлгэцийн төлөв: миграцигүй, унтраалтта�
   assert.match(noticeText(b(false, -1), NOW), /дууссан/);
   assert.equal(priceLine(BILLING_OFF), '');
   assert.match(priceLine(b(true, 200)), /9,999₮/);
+  assert.match(renderPay(b(false, null)), /Төлбөр буцаагдахгүй/); // төлөхөөс өмнө мэдэгдэнэ
   assert.match(renderPay(b(false, null)), /pay-delete/);
   assert.doesNotMatch(renderPay(b(false, null)), /pay-skip/);
   assert.match(renderPay(b(false, -1)), /pay-skip/);
