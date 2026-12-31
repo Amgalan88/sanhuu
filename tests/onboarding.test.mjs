@@ -115,6 +115,7 @@ test('with billing on, a new household sees the price, pays on Byl, comes back, 
   await page.goto(`${home}?paid=1`, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => document.querySelector('#pay-note')?.textContent.includes('хараахан'));
   assert.equal(await page.evaluate(() => location.search), '');
+  page.bylCheck = { active: true, paid: true, paidUntil: '2099-01-02T03:04:05Z' };
   await page.evaluate(() => { localStorage.bill = JSON.stringify({ enabled: true, price: 9999, active: true, paid_until: '2099-01-02T03:04:05Z' }); });
   await page.click('#pay-check');
   await page.waitForFunction(() => document.body.dataset.view === 'home' && !document.querySelector('#app').hidden);
@@ -176,6 +177,11 @@ async function withPage(hash, run) {
           body: mockSupabaseModule(),
         }).catch(() => {});
         return;
+      }
+      if (url.endsWith('/api/byl')) {
+        const { action } = JSON.parse(req.postData());
+        const out = action === 'pay' ? { url: 'https://byl.mn/h/checkout/1/x' } : page.bylCheck || { active: false, paid: false };
+        return void req.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(out) }).catch(() => {});
       }
       if (host === 'byl.mn') return void req.respond({ status: 200, contentType: 'text/html', body: 'byl' }).catch(() => {});
       req.continue().catch(() => {});
@@ -295,11 +301,6 @@ export function createClient() {
     functions: {
       invoke(_name, opts) {
         const body = opts?.body || {};
-        if (_name === 'byl') {
-          const bill = JSON.parse(localStorage.bill);
-          const data = body.action === 'pay' ? { url: 'https://byl.mn/h/checkout/1/x' } : { active: bill.active, paidUntil: bill.paid_until, paid: false };
-          return Promise.resolve({ data, error: null });
-        }
         if (body.action === 'start') {
           return Promise.resolve({ data: { challenge: {
             challengeId: '11111111-1111-4111-8111-111111111111',

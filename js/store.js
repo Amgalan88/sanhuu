@@ -343,13 +343,19 @@ export class SupabaseStore {
 
   /** action: 'pay' → { url }, 'check' → { active, paid, waiting } */
   async billingCall(action) {
-    const { data, error } = await this.sb.functions.invoke('byl', { body: { action } });
-    if (error || data?.error) {
-      let message = data?.error;
-      if (!message) { try { message = (await error?.context?.json?.())?.error; } catch { /* хоосон хариу */ } }
-      throw new Error(message || 'Төлбөрийн үйлчилгээтэй холбогдож чадсангүй. Дахин оролдоно уу.');
-    }
-    return data;
+    const { data } = await this.sb.auth.getSession();
+    const fail = 'Төлбөрийн үйлчилгээтэй холбогдож чадсангүй. Дахин оролдоно уу.';
+    let body = null;
+    try {
+      const res = await fetch('/api/byl', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${data.session?.access_token || ''}` },
+        body: JSON.stringify({ action }),
+      });
+      body = await res.json();
+    } catch { /* сүлжээ, эсвэл HTML хариу */ }
+    if (!body || body.error) throw new Error(typeof body?.error === 'string' ? body.error : fail);
+    return body;
   }
 
   #requireHousehold() {

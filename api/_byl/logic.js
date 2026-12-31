@@ -1,4 +1,4 @@
-// Byl.mn-ээр жилийн төлбөр авах логик. Сүлжээ, сан index.ts-ээс ирнэ. Тест mock дамжуулна.
+// Byl.mn-ээр жилийн төлбөр авах логик. Сүлжээ, сан deps.js-ээс ирнэ. Тест mock дамжуулна.
 //
 // Дүрэм:
 //  · Хөтөчийн «төлсөн» гэдэгт итгэхгүй. Эрхийг гарын үсэгтэй webhook, эсвэл Byl-ийн API хариу л нээнэ.
@@ -23,14 +23,8 @@ export const MSG = {
   failed: 'Алдаа гарлаа. Дахин оролдоно уу.',
 };
 
-const cors = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-  'Cache-Control': 'no-store',
-};
 const json = (status, body) => new Response(JSON.stringify(body), {
-  status, headers: { 'content-type': 'application/json; charset=utf-8', ...cors },
+  status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
 });
 
 /** Byl-Signature: түүхий body-ийн HMAC-SHA256, hex. crypto.subtle.verify тогтмол хугацаанд харьцуулна. */
@@ -161,25 +155,30 @@ async function check(user, deps) {
   return summary(householdId, deps, { paid, waiting, test: !byl.live });
 }
 
-async function webhook(req, deps) {
-  const raw = await req.text();
-  if (!await validSignature(raw, req.headers.get('byl-signature'), deps.webhookSecret)) return json(401, { error: 'signature' });
-  let event = null;
-  try { event = JSON.parse(raw); } catch { return json(400, { error: 'json' }); }
-  const object = event?.data?.object;
-  // Багийн бүх төсөл нэг түлхүүрээр гарын үсэг зурдаг тул төслийг тулгана
-  if (event?.type === 'checkout.completed' && String(event.project_id) === deps.byl.projectId && object?.id) {
-    const row = await deps.db.byCheckout(object.id);
-    if (row) await deps.db.confirm(row.id, Number(object.amount_total) || null);
+/** Byl.mn энэ хаяг руу мэдэгдэнэ. 200-аас өөр хариу бол дахин илгээнэ. */
+export async function handleWebhook(req, deps) {
+  try {
+    const raw = await req.text();
+    if (!await validSignature(raw, req.headers.get('byl-signature'), deps.webhookSecret)) return json(401, { error: 'signature' });
+    let event = null;
+    try { event = JSON.parse(raw); } catch { return json(400, { error: 'json' }); }
+    const object = event?.data?.object;
+    // Багийн бүх төсөл нэг түлхүүрээр гарын үсэг зурдаг тул төслийг тулгана
+    if (event?.type === 'checkout.completed' && String(event.project_id) === deps.byl.projectId && object?.id) {
+      const row = await deps.db.byCheckout(object.id);
+      if (row) await deps.db.confirm(row.id, Number(object.amount_total) || null);
+    }
+    return json(200, { ok: true });
+  } catch (err) {
+    console.warn('byl webhook', err);
+    return json(500, { error: 'failed' });
   }
-  return json(200, { ok: true });
 }
 
+/** Апп дуудна: { action: 'pay' | 'check' }, хэрэглэгчийн JWT-тэй. */
 export async function handleByl(req, deps) {
   try {
-    if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
-    if (req.method !== 'POST') return json(405, { error: 'Зөвхөн POST' });
-    if (/\/webhook\/?$/.test(new URL(req.url).pathname)) return await webhook(req, deps);
+    if (!deps.db.ready) return json(503, { error: MSG.notReady });
     const token = bearer(req.headers.get('authorization'));
     const user = token ? await deps.userFromJwt(token).catch(() => null) : null;
     if (!user?.id) return json(401, { error: MSG.auth });
@@ -189,6 +188,6 @@ export async function handleByl(req, deps) {
     return json(400, { error: MSG.failed });
   } catch (err) {
     console.warn('byl', err);
-    return json(500, { error: MSG.failed }); // webhook бол Byl дахин илгээнэ
+    return json(500, { error: MSG.failed });
   }
 }

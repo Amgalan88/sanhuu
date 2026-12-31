@@ -392,10 +392,6 @@ verify_jwt = false
 [functions.delete-account]
 verify_jwt = true
 
-# Byl.mn webhook JWT-гүй, гарын үсэгтэй ирнэ. pay/check дээр функц өөрөө JWT шалгана.
-[functions.byl]
-verify_jwt = false
-
 [edge_runtime]
 enabled = true
 # Supported request policies: `oneshot`, `per_worker`.

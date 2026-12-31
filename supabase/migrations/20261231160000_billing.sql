@@ -52,7 +52,7 @@ create table if not exists public.payments (
   checked_at   timestamptz,
   paid_at      timestamptz
 );
-comment on table public.payments is 'Byl checkout бүр. live = false бол 100₮-ийн туршилт, эрх нээхгүй. Зөвхөн service_role (byl функц).';
+comment on table public.payments is 'Byl checkout бүр. live = false бол 100₮-ийн туршилт, эрх нээхгүй. Зөвхөн service_role (Vercel дээрх /api/byl).';
 create index if not exists payments_household_idx on public.payments (household_id, created_at desc);
 create index if not exists payments_user_idx on public.payments (user_id);
 alter table public.payments enable row level security;
@@ -138,7 +138,7 @@ $$;
 revoke all on function public.billing_status() from public, anon;
 grant execute on function public.billing_status() to authenticated;
 
--- ---------- Төлбөр баталгаажуулах (зөвхөн byl функц) ----------
+-- ---------- Төлбөр баталгаажуулах (зөвхөн Vercel дээрх /api/byl) ----------
 -- Нэг нэхэмжлэл хэдэн ч удаа баталгаажсан ганц жил л нэмнэ. Туршилтын төлбөр жил нэмэхгүй.
 create or replace function public.billing_confirm(p_payment_id uuid, p_amount numeric)
 returns jsonb

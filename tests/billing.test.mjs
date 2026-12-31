@@ -4,7 +4,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { MSG, createByl, handleByl, returnUrl, validSignature } from '../supabase/functions/byl/logic.js';
+import { MSG, createByl, handleByl, handleWebhook, returnUrl, validSignature } from '../api/_byl/logic.js';
+import { createDeps } from '../api/_byl/deps.js';
 import { BILLING_OFF, billingState, canRenew, normalizeBilling, noticeText, priceLine, renderPay, safePayUrl } from '../js/billing.js';
 import { authGate } from '../js/household.js';
 
@@ -30,6 +31,7 @@ function world({ enabled = true, live = true, ready = true, until = null } = {})
     randomId: () => `pay-${++w.seq}`,
     userFromJwt: async (t) => (t === 'good' ? { id: 'u1' } : t === 'homeless' ? { id: 'u2' } : null),
     db: {
+      ready: true,
       info: async () => ({ enabled, price: 9999 }),
       householdOf: async (id) => (id === 'u1' ? HH : null),
       paidUntil: async () => w.sub(),
@@ -53,14 +55,14 @@ function world({ enabled = true, live = true, ready = true, until = null } = {})
     },
   };
   w.call = async (action, token = 'good') => {
-    const res = await handleByl(new Request('https://x.test/functions/v1/byl', {
+    const res = await handleByl(new Request('https://x.test/api/byl', {
       method: 'POST', headers: { authorization: `Bearer ${token}`, origin: 'https://app.test' }, body: JSON.stringify({ action }),
     }), w.deps);
     return { status: res.status, ...(await res.json()) };
   };
   w.hook = async (event, { secret = SECRET, signature } = {}) => {
     const raw = JSON.stringify(event);
-    const res = await handleByl(new Request('https://x.test/functions/v1/byl/webhook', {
+    const res = await handleWebhook(new Request('https://x.test/api/byl-webhook', {
       method: 'POST', headers: { 'byl-signature': signature ?? createHmac('sha256', secret).update(raw).digest('hex') }, body: raw,
     }), w.deps);
     return res.status;
@@ -197,9 +199,35 @@ test('дэлгэцийн төлөв: миграцигүй, унтраалтта�
   for (const bad of ['javascript:alert(1)', 'https://byl.mn.evil.test/', 'http://byl.mn/', '', null]) assert.equal(safePayUrl(bad), '');
 });
 
-test('функц, миграци байршуулахад бэлэн, нууц байхгүй', () => {
+test('Vercel env: түлхүүргүй бол ойлгомжтой татгалзана, түлхүүртэй бол зөв хаяг руу очно', async () => {
+  const post = (deps) => handleByl(new Request('https://x.test/api/byl', {
+    method: 'POST', headers: { authorization: 'Bearer user-jwt', origin: 'https://app.test' }, body: '{"action":"pay"}',
+  }), deps);
+  const none = await post(createDeps({}, async () => { throw new Error('no network expected'); }));
+  assert.equal(none.status, 503);
+
+  const calls = [];
+  const deps = createDeps({ SUPABASE_SERVICE_ROLE_KEY: ' server-key\n', BYL_PROJECT_ID: '7', BYL_TOKEN: 'tok', BYL_LIVE: 'TRUE', BYL_WEBHOOK_SECRET: 's' }, async (url, init = {}) => {
+    const u = new URL(url);
+    calls.push({ path: u.pathname + u.search, host: u.host, auth: init.headers.authorization, method: init.method || 'GET', body: init.body });
+    const reply = (x) => new Response(x === null ? '' : JSON.stringify(x));
+    if (u.pathname === '/auth/v1/user') return reply({ id: 'u1' });
+    if (u.pathname.endsWith('/household_members')) return reply([{ household_id: HH }]);
+    if (u.pathname.endsWith('/billing_info')) return reply({ enabled: true, price: 9999 });
+    if (u.host === 'byl.mn') return reply({ data: { id: 55, url: 'https://byl.mn/h/checkout/55/x' } });
+    return reply(init.method === 'POST' ? null : []);
+  });
+  assert.deepEqual(await (await post(deps)).json(), { url: 'https://byl.mn/h/checkout/55/x', test: false });
+  assert.equal(calls[0].auth, 'Bearer user-jwt');
+  for (const c of calls.slice(1)) assert.equal(c.auth, c.host === 'byl.mn' ? 'Bearer tok' : 'Bearer server-key', c.path);
+  assert.ok(calls.some((c) => c.path.includes('live=is.true&status=eq.pending')));
+  const saved = JSON.parse(calls.at(-1).body);
+  assert.equal(calls.at(-1).path, '/rest/v1/payments');
+  assert.deepEqual([saved.household_id, saved.amount, saved.live, saved.checkout_id], [HH, 9999, true, 55]);
+});
+
+test('төлбөр анхнаасаа унтраалттай, серверийн түлхүүр хөтөчийн кодод ороогүй', () => {
   const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
-  assert.match(read('supabase/config.toml'), /\[functions\.byl\]\s+verify_jwt = false/);
   assert.match(read('supabase/migrations/20261231160000_billing.sql'), /enabled boolean not null default false/);
-  assert.doesNotMatch(read('supabase/functions/byl/index.ts') + read('supabase/functions/byl/logic.js'), /Bearer [A-Za-z0-9|]{20,}/);
+  for (const p of ['js/store.js', 'js/app.js', 'js/billing.js']) assert.doesNotMatch(read(p), /BYL_|api\/_byl/);
 });

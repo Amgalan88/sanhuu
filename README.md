@@ -124,11 +124,11 @@ npx supabase functions deploy phone-auth --no-verify-jwt --project-ref evtawdwjl
 Нэг өрх жилд 9,999₮, урилгаар нэгдсэн хүн төлөхгүй. Байршуулсан ч **унтраалттай** — `billing_start()` хүртэл хэнд ч юу ч өөрчлөгдөхгүй.
 
 1. SQL Editor: [20261231160000_billing.sql](supabase/migrations/20261231160000_billing.sql).
-2. Edge Function `byl` (JWT шалгалт унтраалттай): `npx supabase functions deploy byl --no-verify-jwt --project-ref <ref>`
-3. Edge Function secrets: `BYL_PROJECT_ID`, `BYL_TOKEN`, `BYL_WEBHOOK_SECRET`, `BYL_LIVE=false`. Репо, чатад бүү бич.
-4. Byl → Тохиргоо → Webhook: `https://<ref>.supabase.co/functions/v1/byl/webhook`
-5. Туршилт: нэвтэрсэн хүн `https://<сайт>/?tolbor` нээж 100₮ төлнө. Test горимын төлбөр эрх нээхгүй.
-6. Byl төслийг Live болгоод `BYL_LIVE=true`, дараа нь SQL Editor дээр `select public.billing_start();`. Байсан өрх бүр 30 хоногтой үлдэнэ. Буцаах: `select public.billing_stop();`
+2. Vercel → Settings → Environment Variables (Production): `BYL_PROJECT_ID`, `BYL_TOKEN`, `BYL_WEBHOOK_SECRET`, `BYL_LIVE=false`, `SUPABASE_SERVICE_ROLE_KEY`. Репо, чатад бүү бич. Нэмсний дараа **Redeploy**.
+3. Byl → Тохиргоо → Webhook: `https://www.<домэйн>/api/byl-webhook` (www-тэй: шилжүүлэлтийг Byl алдаанд тооцно).
+4. Код: `api/byl.js`, `api/byl-webhook.js`, логик `api/_byl/`.
+5. Туршилт: нэвтэрсэн хүн `https://www.<домэйн>/?tolbor` нээж 100₮ төлнө. Test горимын төлбөр эрх нээхгүй.
+6. Byl төслийг Live болгоод `BYL_LIVE=true` болгож Redeploy, дараа нь SQL Editor дээр `select public.billing_start();`. Байсан өрх бүр 30 хоногтой үлдэнэ. Буцаах: `select public.billing_stop();`
 
 Хугацаа дууссан өрх бүртгэлээ харж, татаж чадна, шинээр бичихийг сан өөрөө зогсооно.
 Webhook-ийг `Byl-Signature` (HMAC-SHA256)-аар шалгана. Нэр, утас Byl руу явахгүй.
