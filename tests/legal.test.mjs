@@ -47,10 +47,10 @@ test('[mocked] consent row stores the user, time, and policy version', () => {
     version: LEGAL.policyVersion,
     acceptedAt: '2026-11-23T03:00:00.000Z',
   });
-  assert.equal(LEGAL.policyVersion, 'draft-4');
+  assert.equal(LEGAL.policyVersion, 'draft-5');
   assert.deepEqual(row, {
     user_id: 'user-1',
-    policy_version: 'draft-4',
+    policy_version: 'draft-5',
     accepted_at: '2026-11-23T03:00:00.000Z',
   });
   assert.throws(() => consentRecord({ userId: '', version: 'draft-1', acceptedAt: 't' }));
@@ -213,7 +213,7 @@ test('[mocked] legal pages name the individual, drop the phone, and leave the da
   assert.equal(LEGAL.controllerName, 'Амгалан Эрдэнэбилэг (Amgalan Erdenebileg)');
   assert.equal(LEGAL.email, 'erdenebilegamgalan@gmail.com');
   assert.equal(Object.hasOwn(LEGAL, 'phone'), false);
-  assert.equal(LEGAL.effectiveDate, '[ОГНОО]');
+  assert.equal(LEGAL.effectiveDate, '2027 оны 1-р сарын 1');
   assert.equal(LEGAL.responseDays, '30');
 
   const privacy = renderLegalDocument('privacy');
@@ -231,10 +231,10 @@ test('[mocked] legal pages name the individual, drop the phone, and leave the da
     assert.equal(doc.text.includes('[УТАС]'), false);
     assert.equal(doc.text.includes('ААН'), false);
     assert.equal(doc.text.includes('[30]'), false);
-    assert.match(doc.text, /\[ОГНОО\]/);
+    assert.match(doc.text, /огноо: 2027 оны 1-р сарын 1/);
     assert.deepEqual(
       [...doc.html.matchAll(/<mark class="legal-ph">([^<]*)<\/mark>/g)].map((mark) => mark[1]),
-      ['[ОГНОО]'],
+      [],
     );
   }
   assert.match(privacy.text, /30 хоногийн дотор хариу өгнө/);
@@ -246,7 +246,7 @@ test('[mocked] legal pages name the individual, drop the phone, and leave the da
   assert.equal(TERMS_MD.includes('[УТАС]'), false);
   assert.match(PRIVACY_MD, /\[БҮС НУТАГ\]/);
   assert.match(PRIVACY_MD, /хувь хүн/);
-  assert.equal(applyLegalPlaceholders(TERMS_MD, { ...LEGAL, showDraftBanner: false }).includes('[ОГНОО]'), true);
+  assert.equal(applyLegalPlaceholders(TERMS_MD, { ...LEGAL, showDraftBanner: false }).includes('[ОГНОО]'), false);
   assert.equal(renderLegalDocument('privacy', { ...LEGAL, showDraftBanner: false }).banner, '');
 
   const settings = renderDataSettings({ demo: false });

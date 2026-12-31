@@ -2,7 +2,7 @@
 // Эрхийг сервер (billing_status, /api/byl) шийднэ. Энэ файл зөвхөн харуулна.
 
 const DAY = 86_400_000;
-export const SOON_DAYS = 14;
+export const SOON_DAYS = 31; // нөхцөлд 30 хоногийн өмнө мэдэгдэнэ гэж амласан
 const num = (n) => String(Math.round(Number(n) || 0)).replace(/\B(?=(\d{3})+$)/g, ',');
 
 export const BILLING_OFF = Object.freeze({ enabled: false, price: 9999, active: true, paidUntil: null });
@@ -14,14 +14,14 @@ export function normalizeBilling(row) {
   };
 }
 
-/** off · ok · soon (14 хоног үлдсэн) · expired · unpaid (хэзээ ч төлөөгүй) */
+/** off · ok · soon (сар хүрэхгүй үлдсэн) · expired · unpaid (хэзээ ч төлөөгүй) */
 export function billingState(b, now = Date.now()) {
   if (!b?.enabled) return 'off';
   if (!b.active) return b.paidUntil ? 'expired' : 'unpaid';
   return b.paidUntil && Date.parse(b.paidUntil) - now < SOON_DAYS * DAY ? 'soon' : 'ok';
 }
 
-export const canRenew = (b, now = Date.now()) => Boolean(b?.enabled && (!b.active || Date.parse(b.paidUntil) - now < 31 * DAY));
+export const canRenew = (b, now = Date.now()) => Boolean(b?.enabled && (!b.active || Date.parse(b.paidUntil) - now < SOON_DAYS * DAY));
 
 export function untilLabel(iso) {
   const d = new Date(iso);
@@ -43,7 +43,7 @@ export const priceLine = (b) => (b?.enabled ? `Нэг өрх жилд ${num(b.pr
 export function noticeText(b, now = Date.now()) {
   const state = billingState(b, now);
   if (state === 'expired') return 'Жилийн эрх дууссан. Бүртгэлээ харж болно, шинээр нэмэхийн тулд сунгана.';
-  if (state === 'soon') return `Жилийн эрх ${untilLabel(b.paidUntil)} дуусна.`;
+  if (state === 'soon') return `Эрх тань ${untilLabel(b.paidUntil)} хүртэл. Цааш 1 жил ${num(b.price)}₮.`;
   return '';
 }
 

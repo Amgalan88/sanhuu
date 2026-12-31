@@ -182,6 +182,7 @@ test('дэлгэцийн төлөв: миграцигүй, унтраалтта�
   assert.equal(billingState(b(false, null), NOW), 'unpaid');
   assert.equal(billingState(b(false, -1), NOW), 'expired');
   assert.equal(billingState(b(true, 5), NOW), 'soon');
+  assert.match(noticeText(b(true, 30), NOW), /1 жил 9,999₮/, 'households from before the fee must hear about it 30 days ahead');
   assert.equal(billingState(b(true, 200), NOW), 'ok');
   assert.equal(canRenew(b(true, 200), NOW), false);
   assert.equal(canRenew(b(true, 20), NOW), true);
