@@ -31,7 +31,7 @@ import {
   authGate, householdNameError, personNameError, inviteCodeError,
   inviteFromHash, inviteText, saveSentInvite, loadSentInvite, pendingInvite, setPendingInvite,
 } from './household.js';
-import { billingState, canRenew, noticeText, priceLine, renderPay, safePayUrl, untilLabel } from './billing.js';
+import { billingState, canRenew, noticeText, priceLine, promoLine, renderPay, safePayUrl, untilLabel } from './billing.js';
 import { LEGAL } from './legal-config.js';
 import { CONSENT_REQUIRED, consentCheckboxHtml, signupAllowed } from './consent.js';
 import { downloadFiles, exportFiles } from './export.js';
@@ -283,6 +283,7 @@ function mountPhoneLogin() {
   bindAuthTabs();
   $('#forgot').addEventListener('click', () => showPhoneFlow('reset'));
   $('#show-signup').addEventListener('click', () => showPhoneFlow('signup'));
+  showPromo();
   $('#login-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const phone = $('#phone').value;
@@ -683,6 +684,12 @@ function showHousehold() {
 }
 
 /** Төлбөр асаалттай бол үнийг бүртгүүлэхээс өмнө хэлнэ. */
+async function showPromo() {
+  const button = $('#show-signup');
+  const line = promoLine(await S.store.billingInfo?.());
+  if (line && button?.isConnected) button.insertAdjacentHTML('afterend', `<p class="promo">${esc(line)}</p>`);
+}
+
 async function showPrice(after) {
   const line = priceLine(await S.store.billingInfo?.());
   if (line && after?.isConnected) after.insertAdjacentHTML('afterend', `<p class="note" data-yearly>${esc(line)}</p>`);

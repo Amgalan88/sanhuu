@@ -6,7 +6,7 @@ import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { MSG, createByl, handleByl, handleWebhook, returnUrl, validSignature } from '../api/_byl/logic.js';
 import { createDeps } from '../api/_byl/deps.js';
-import { BILLING_OFF, billingState, canRenew, normalizeBilling, noticeText, priceLine, renderPay, safePayUrl } from '../js/billing.js';
+import { BILLING_OFF, billingState, canRenew, normalizeBilling, noticeText, priceLine, promoLine, renderPay, safePayUrl } from '../js/billing.js';
 import { authGate } from '../js/household.js';
 
 const DAY = 86_400_000;
@@ -190,6 +190,12 @@ test('дэлгэцийн төлөв: миграцигүй, унтраалтта�
   assert.match(noticeText(b(false, -1), NOW), /дууссан/);
   assert.equal(priceLine(BILLING_OFF), '');
   assert.match(priceLine(b(true, 200)), /9,999₮/);
+  const [during, after] = ['2027-01-31T23:59:00+08:00', '2027-02-01T00:00:00+08:00'].map(Date.parse);
+  assert.equal(promoLine(b(true, 200), during), 'Шинэ жил −50% · 1 жил 9,999₮');
+  assert.match(priceLine(b(true, 200), during), /^Шинэ жилийн хямдрал −50%\. /);
+  assert.equal(promoLine(b(true, 200), after), '', 'the discount must not stay up after it ends');
+  assert.doesNotMatch(priceLine(b(true, 200), after), /хямдрал/);
+  assert.equal(promoLine(BILLING_OFF, during), '');
   assert.match(renderPay(b(false, null)), /Төлбөр буцаагдахгүй/); // төлөхөөс өмнө мэдэгдэнэ
   assert.match(renderPay(b(false, null)), /pay-delete/);
   assert.doesNotMatch(renderPay(b(false, null)), /pay-skip/);

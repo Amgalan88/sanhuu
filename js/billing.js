@@ -38,7 +38,14 @@ export function safePayUrl(url) {
   }
 }
 
-export const priceLine = (b) => (b?.enabled ? `Нэг өрх жилд ${num(b.price)}₮. Урилгаар нэгдсэн хүн төлөхгүй.` : '');
+// Эзний зарласан хямдрал. until өнгөрмөгц бичиг бүх газраас өөрөө алга болно.
+export const PROMO = Object.freeze({ text: 'Шинэ жилийн хямдрал −50%', until: '2027-02-01T00:00:00+08:00' });
+export const promoText = (b, now = Date.now()) => (b?.enabled && now < Date.parse(PROMO.until) ? PROMO.text : '');
+/** Нэвтрэх дэлгэцийн ганц мөр: зөвхөн хямдралын үеэр. */
+export const promoLine = (b, now = Date.now()) => (promoText(b, now) ? `Шинэ жил −50% · 1 жил ${num(b.price)}₮` : '');
+
+export const priceLine = (b, now = Date.now()) => (b?.enabled
+  ? `${promoText(b, now) ? `${PROMO.text}. ` : ''}Нэг өрх жилд ${num(b.price)}₮. Урилгаар нэгдсэн хүн төлөхгүй.` : '');
 
 export function noticeText(b, now = Date.now()) {
   const state = billingState(b, now);
@@ -57,6 +64,7 @@ export function renderPay(b, { test = false } = {}) {
     }[state] || `Одоогийн эрх ${untilLabel(b.paidUntil)} хүртэл. Түүн дээр 1 жил нэмэгдэнэ.`;
   return `
     <div class="pay">
+      ${promoText(b) ? `<p class="promo">${PROMO.text}</p>` : ''}
       <p class="pay-price"><b>${num(b.price)}₮</b><span>1 жил</span></p>
       <p class="pay-lead">${lead}</p>
       <p class="pay-lead">Нэг өрхөд нэг төлбөр. Урилгаар нэгдсэн хүн төлөхгүй. Автоматаар дахин суутгахгүй. Төлбөр буцаагдахгүй.</p>
