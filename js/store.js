@@ -22,12 +22,15 @@ import {
 import { BILLING_OFF, normalizeBilling } from './billing.js';
 import { consentRecord } from './consent.js';
 import { buildHouseholdExport } from './export.js';
+import { fromBase64, importKey, openRow, sealRow } from './seal.js';
 
 const TABLE = { income: 'incomes', expense: 'expenses', achievement: 'achievements' };
 const BUCKET = 'achievements'; // амжилтын зураг: <user_id>/<id>.jpg, профайл: avatars/<user_id>-<ts>.jpg
 const SIGN_TTL = 60 * 60 * 24;
 const thumbOf = (path) => path.replace(/\.jpg$/, '_t.jpg'); // жижиг хувилбар: <id>_t.jpg
 const nowISO = () => new Date().toISOString();
+// Мэдэгдэлд дүн, тайлбар, чатын бичвэр явуулахгүй: Apple, Google-ийн серверээр дамждаг
+const PUSH_WHAT = { income: 'Орлого', expense: 'Зарлага', achievement: 'Амжилт', transfer: 'Орлогын хуваарилалт' };
 const PUSH_VERB = { add: 'нэмлээ', delete: 'устгалаа', undo: 'буцаалаа', restore: 'сэргээлээ', done: 'байршууллаа', edit: 'өөрчиллөө' };
 const typeText = (t) => {
   if (t.archived) return `⚙️ Орлогын төрөл хассан: ${t.emoji} ${t.name}`;
@@ -260,6 +263,8 @@ export class SupabaseStore {
     if (this.chatChannel) this.sb.removeChannel(this.chatChannel);
     this.channel = this.transferChannel = this.typesChannel = this.itemsChannel = this.chatChannel = null;
     await this.sb.auth.signOut();
+    this.#cipher = null;
+    this.#sealAsked = false;
     this.me = null;
     this.admins = [];
     this.household = null;
@@ -339,6 +344,66 @@ export class SupabaseStore {
       const { data, error } = await this.sb.rpc('billing_info');
       return error ? BILLING_OFF : normalizeBilling(data);
     } catch { return BILLING_OFF; }
+  }
+
+  /** action: 'key' → { key } | { off }, 'seal' → { sealed }. Сервер дээр хараахан байхгүй (404) бол түгжээгүй ажиллана. */
+  async keyCall(action) {
+    const { data } = await this.sb.auth.getSession();
+    const res = await fetch('/api/key', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${data.session?.access_token || ''}` },
+      body: JSON.stringify({ action }),
+    });
+    if (res.status === 404 || res.status === 405) return { off: true };
+    const body = await res.json();
+    if (!res.ok) throw new Error(body?.error || String(res.status));
+    return body;
+  }
+
+  // Өрхийн түлхүүр зөвхөн санах ойд. null = түгжээ асаагүй. Аваагүй бол юу ч бичихгүй, уншихгүй.
+  #cipher = null;
+  #key() {
+    if (this.#cipher?.hid !== this.householdId) {
+      const entry = { hid: this.householdId };
+      entry.ready = this.keyCall('key').then(
+        (res) => {
+          if (res?.off) return null;
+          if (!res?.key) throw new Error('no key');
+          return importKey(fromBase64(res.key));
+        },
+      ).catch((err) => {
+        if (this.#cipher === entry) this.#cipher = null; // дараагийн оролдлого дахин асууна
+        console.warn('household key', err);
+        throw new Error('Мэдээллийн түгжээг нээж чадсангүй. Сүлжээгээ шалгаад дахин оролдоно уу.');
+      });
+      this.#cipher = entry;
+    }
+    return this.#cipher.ready;
+  }
+
+  async #seal(table, row) {
+    const key = await this.#key();
+    return key ? sealRow(key, table, row) : row;
+  }
+
+  async #open(table, rows) {
+    if (!rows?.length) return rows || [];
+    const key = await this.#key();
+    if (key && rows.some((r) => !r.enc)) this.#sealOld();
+    try {
+      return await Promise.all(rows.map((r) => openRow(key, table, { household_id: this.householdId, ...r })));
+    } catch (err) {
+      console.warn('open', table, err?.name);
+      throw new Error('Түгжсэн мэдээллийг нээж чадсангүй. Апп-аа хаагаад дахин нээнэ үү.');
+    }
+  }
+
+  // Түгжээ асахаас өмнөх мөрүүдийг сервер нэг удаа түгжинэ. Болоогүй бол дараагийн нээлтэд дахина.
+  #sealAsked = false;
+  #sealOld() {
+    if (this.#sealAsked) return;
+    this.#sealAsked = true;
+    this.keyCall('seal').catch((err) => console.warn('seal', err));
   }
 
   /** action: 'pay' → { url }, 'check' → { active, paid, waiting } */
@@ -453,18 +518,19 @@ export class SupabaseStore {
         .order('date').order('created_at').range(from, from + 999);
       if (error) throw error;
       out.push(...data);
-      if (data.length < 1000) return out;
+      if (data.length < 1000) return this.#open(table, out);
     }
   }
 
   async loadAll() {
     this.#requireHousehold();
+    this.#key().catch(() => {}); // өгөгдөлтэй зэрэг асууна, алдааг #open өгнө
     const [incomes, expenses, audit, achievements, transfers, incomeTypes, items, messages, chatRead] = await Promise.all([
       this.#fetchAll('incomes'),
       this.#fetchAll('expenses'),
       this.sb.from('audit_log').select('*').eq('household_id', this.householdId).eq('mock', false)
         .order('at', { ascending: false }).limit(300)
-        .then(({ data, error }) => { if (error) throw error; return data; }),
+        .then(({ data, error }) => { if (error) throw error; return this.#open('audit_log', data); }),
       this.#fetchAchievements(),
       this.#fetchTransfers(),
       this.#fetchIncomeTypes(),
@@ -484,7 +550,7 @@ export class SupabaseStore {
   async #fetchMessages() {
     const out = [];
     for (let from = 0; ; from += 1000) {
-      const { data, error } = await this.sb.from('messages').select('id, body, created_by, created_at')
+      const { data, error } = await this.sb.from('messages').select('*')
         .eq('household_id', this.householdId)
         .order('created_at').range(from, from + 999);
       if (error) {
@@ -496,7 +562,7 @@ export class SupabaseStore {
       if (data.length < 1000) break;
     }
     this.messagesMissing = false;
-    return out;
+    return this.#open('messages', out);
   }
 
   async #fetchChatRead() {
@@ -515,13 +581,13 @@ export class SupabaseStore {
     const text = cleanBody(body);
     if (!text) throw new Error('Мессеж хоосон байна');
     const row = { id: uuid(), body: text, created_by: this.me.user_id, household_id: this.householdId };
-    const { data, error } = await this.sb.from('messages').insert(row).select('id, body, created_by, created_at').single();
+    const { data, error } = await this.sb.from('messages').insert(await this.#seal('messages', row)).select().single();
     if (error) throw error;
-    // Нөгөө хүнд push (функц байрлуулаагүй бол чимээгүй алгасна). Санхүүгийн бүртгэлд оруулахгүй.
+    // Нөгөө хүнд push (функц байрлуулаагүй бол чимээгүй алгасна). Бичвэр нь явахгүй.
     this.sb.functions.invoke('notify', {
-      body: { body: text.slice(0, 180), tag: 'chat', url: './#chat' },
+      body: { body: '💬 Шинэ мессеж', tag: 'chat', url: './#chat' },
     }).catch(() => {});
-    return data;
+    return { ...data, body: text, enc: undefined };
   }
 
   async markChatRead(at) {
@@ -593,7 +659,7 @@ export class SupabaseStore {
       if (data.length < 1000) break;
     }
     this.transfersMissing = false;
-    return out;
+    return this.#open('transfers', out);
   }
 
   async markDone(income, items) {
@@ -603,14 +669,14 @@ export class SupabaseStore {
       id: uuid(), income_id: income.id, account: t.account, amount: t.amount,
       created_by: this.me.user_id, household_id: this.householdId,
     }));
-    const { data, error } = await this.sb.from('transfers').insert(rows).select();
+    const { data, error } = await this.sb.from('transfers').insert(await Promise.all(rows.map((r) => this.#seal('transfers', r)))).select();
     if (error) {
       // Нөгөө хүн түрүүлж дарсан
       if (error.code === '23505') throw new Error('Аль хэдийн байршуулсан байна');
       throw error;
     }
-    await this.#audit('done', describe('transfer', { income, items }), income.id);
-    return data;
+    await this.#audit('done', describe('transfer', { income, items }), income.id, 'transfer');
+    return this.#open('transfers', data);
   }
 
   async undoDone(income, rows) {
@@ -620,12 +686,12 @@ export class SupabaseStore {
       .eq('household_id', this.householdId)
       .in('id', rows.map((r) => r.id));
     if (error) throw error;
-    await this.#audit('undo', describe('transfer', { income, items: rows }), income.id);
+    await this.#audit('undo', describe('transfer', { income, items: rows }), income.id, 'transfer');
   }
 
   // achievements хүснэгт үүсээгүй бол апп эвдрэхгүй
   async #fetchAchievements() {
-    const { data, error } = await this.sb.from('achievements').select('*')
+    const { data: stored, error } = await this.sb.from('achievements').select('*')
       .eq('household_id', this.householdId).eq('deleted', false)
       .order('date', { ascending: false }).order('created_at', { ascending: false });
     if (error) {
@@ -634,6 +700,7 @@ export class SupabaseStore {
       return [];
     }
     this.achievementsMissing = false;
+    const data = await this.#open('achievements', stored);
     for (const r of data) r.thumb_path = r.image_path ? thumbOf(r.image_path) : null;
     await Promise.all([this.#sign(data, 'image_path', 'image_url'), this.#sign(data, 'thumb_path', 'thumb_url')]);
     for (const r of data) r.thumb_url ||= r.image_url; // хуучин (жижиг хувилбаргүй) зураг
@@ -650,10 +717,11 @@ export class SupabaseStore {
     const image_path = images ? `${this.me.user_id}/${id}.jpg` : null;
     if (images) await Promise.all([this.#upload(image_path, images.full), this.#upload(thumbOf(image_path), images.thumb)]);
     this.#requireHousehold();
-    const { data, error } = await this.sb.from('achievements')
-      .insert({ id, ...fields, image_path, created_by: this.me.user_id, household_id: this.householdId }).select().single();
+    const row = { id, ...fields, image_path, created_by: this.me.user_id, household_id: this.householdId };
+    const { data: stored, error } = await this.sb.from('achievements').insert(await this.#seal('achievements', row)).select().single();
     if (error) throw error;
-    await this.#audit('add', describe('achievement', data), data.id);
+    const [data] = await this.#open('achievements', [stored]);
+    await this.#audit('add', describe('achievement', data), data.id, 'achievement');
     return {
       ...data,
       image_url: images ? URL.createObjectURL(images.full) : null,
@@ -681,13 +749,12 @@ export class SupabaseStore {
     this.me.avatar_url = blob ? URL.createObjectURL(blob) : null;
   }
 
-  async #audit(action, text, ref_id = null) {
-    const { error } = await this.sb.from('audit_log').insert({
-      id: uuid(), user_id: this.me.user_id, action, text, ref_id, household_id: this.householdId,
-    });
+  async #audit(action, text, ref_id = null, what = null) {
+    const row = { id: uuid(), user_id: this.me.user_id, action, text, ref_id, household_id: this.householdId };
+    const { error } = await this.sb.from('audit_log').insert(await this.#seal('audit_log', row));
     if (error) console.warn('audit_log', error);
     // Нөгөө хүнд push мэдэгдэл (функц байрлуулаагүй бол чимээгүй алгасна)
-    this.sb.functions.invoke('notify', { body: { body: `${text} ${PUSH_VERB[action] || ''}`.trim(), tag: ref_id || undefined } })
+    this.sb.functions.invoke('notify', { body: { body: `${PUSH_WHAT[what] || 'Тохиргоо'} ${PUSH_VERB[action] || ''}`.trim(), tag: ref_id || undefined } })
       .catch(() => {});
   }
 
@@ -726,7 +793,7 @@ export class SupabaseStore {
   async add(kind, fields) {
     this.#requireHousehold();
     const row = { id: uuid(), ...fields, created_by: this.me.user_id, household_id: this.householdId };
-    const { data, error } = await this.sb.from(TABLE[kind]).insert(row).select().single();
+    const { data, error } = await this.sb.from(TABLE[kind]).insert(await this.#seal(TABLE[kind], row)).select().single();
     if (error) {
       // Хуримтлалын данснаас гаргах зарлагад expenses.account багана хэрэгтэй
       if (fields.account && (error.code === 'PGRST204' || error.code === '42703')) {
@@ -734,8 +801,9 @@ export class SupabaseStore {
       }
       throw error;
     }
-    await this.#audit('add', describe(kind, data), data.id);
-    return data;
+    const [saved] = await this.#open(TABLE[kind], [data]);
+    await this.#audit('add', describe(kind, saved), saved.id, kind);
+    return saved;
   }
 
   async remove(kind, row, action = 'delete') {
@@ -744,7 +812,7 @@ export class SupabaseStore {
       .update({ deleted: true, deleted_by: this.me.user_id, deleted_at: nowISO() })
       .eq('household_id', this.householdId).eq('id', row.id);
     if (error) throw error;
-    await this.#audit(action, describe(kind, row), row.id);
+    await this.#audit(action, describe(kind, row), row.id, kind);
   }
 
   async restore(kind, row) {
@@ -753,7 +821,15 @@ export class SupabaseStore {
       .update({ deleted: false, deleted_by: null, deleted_at: null })
       .eq('household_id', this.householdId).eq('id', row.id);
     if (error) throw error;
-    await this.#audit('restore', describe(kind, row), row.id);
+    await this.#audit('restore', describe(kind, row), row.id, kind);
+  }
+
+  // Шууд ирсэн нэг мөр. Тайлж чадаагүй бол алгасна: дараагийн бүтэн ачаалалт авчирна.
+  async #openLive(table, row, done) {
+    try {
+      const key = await this.#key();
+      done(await openRow(key, table, row));
+    } catch (err) { console.warn('live', table, err?.name); }
   }
 
   subscribe(cb) {
@@ -767,7 +843,7 @@ export class SupabaseStore {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'expenses', filter }, change)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'achievements', filter }, change)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'audit_log', filter }, (p) => {
-        if (p.eventType === 'INSERT') cb({ type: 'audit', row: p.new });
+        if (p.eventType === 'INSERT') this.#openLive('audit_log', p.new, (row) => cb({ type: 'audit', row }));
         change();
       })
       .subscribe();
@@ -788,7 +864,7 @@ export class SupabaseStore {
     if (this.chatChannel) this.sb.removeChannel(this.chatChannel);
     this.chatChannel = this.sb.channel(`hh-${hid}-chat`)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages', filter }, (p) => {
-        cb({ type: 'chat', row: p.new });
+        this.#openLive('messages', p.new, (row) => cb({ type: 'chat', row }));
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_reads', filter }, (p) => {
         if (p.new?.user_id === this.userId) cb({ type: 'chat-read', at: p.new.last_read_at });

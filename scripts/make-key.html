@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="mn">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Түлхүүр үүсгэх</title>
+<style>
+  body { font: 18px/1.6 system-ui, sans-serif; max-width: 620px; margin: 48px auto; padding: 0 20px; color: #0e1a36; background: #f4f7fd; }
+  button { font: 600 18px system-ui, sans-serif; padding: 14px 24px; border: 0; border-radius: 14px; background: #f2c14e; cursor: pointer; }
+  output { display: block; margin: 20px 0; font: 600 20px/1.7 ui-monospace, Consolas, monospace; overflow-wrap: anywhere; min-height: 2em; }
+</style>
+<h1>DATA_KEY үүсгэх</h1>
+<p>Энэ хуудас интернэт рүү юу ч илгээхгүй. Түлхүүр зөвхөн энэ дэлгэц дээр гарна.</p>
+<button id="make">Түлхүүр үүсгэх</button>
+<output id="key"></output>
+<button id="copy" hidden>Хуулах</button>
+<ol>
+  <li>Нууц үгийн сандаа хадгална.</li>
+  <li>Цаасан дээр бичиж аюулгүй газар хийнэ.</li>
+  <li>Vercel дээр DATA_KEY нэрээр оруулна.</li>
+</ol>
+<p><b>Алдвал бүх өрхийн мэдээлэл буцаж ирэхгүй.</b> Хэнд ч бүү явуул, чатад бүү бич, зураг бүү ав.</p>
+<script>
+  // Төстэй харагддаг тэмдэгтгүй (0 O 1 I L U): цаасан дээр бичихэд андуурахгүй
+  const ABC = '23456789ABCDEFGHJKMNPQRSTVWXYZ';
+  const out = document.querySelector('#key');
+  const copy = document.querySelector('#copy');
+  document.querySelector('#make').onclick = (e) => {
+    const chars = [];
+    while (chars.length < 48) {
+      const [n] = crypto.getRandomValues(new Uint8Array(1));
+      if (n < 240) chars.push(ABC[n % ABC.length]);
+    }
+    out.textContent = chars.join('').match(/.{6}/g).join('-');
+    copy.hidden = false;
+    e.target.disabled = true; // санамсаргүй дахин дарж өөр түлхүүртэй хольж болохгүй
+  };
+  copy.onclick = async () => {
+    try { await navigator.clipboard.writeText(out.textContent); copy.textContent = 'Хуулсан'; } catch { getSelection().selectAllChildren(out); copy.textContent = 'Ctrl + C дарна уу'; }
+  };
+</script>
+</html>

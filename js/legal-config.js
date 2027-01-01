@@ -7,7 +7,7 @@ export const LEGAL = {
   // true бол хуудсын оройд «Ноорог — хуульчаар хянуулаагүй» гарч ирнэ.
   showDraftBanner: true,
   // Бүртгэлийн зөвшөөрөлд хадгалагдах хувилбар. Текст солигдвол үүнийг шинэчилнэ.
-  policyVersion: 'draft-5',
+  policyVersion: 'draft-6',
   region: 'Япон (Токио, ap-northeast-1)',
   controllerName: 'Амгалан Эрдэнэбилэг (Amgalan Erdenebileg)',
   email: 'erdenebilegamgalan@gmail.com',

@@ -844,11 +844,21 @@ async function enterApp() {
     setPendingInvite(null);
     toast('Та аль хэдийн өрхтэй тул урилгыг ашиглаагүй.', { kind: 'info', ms: 6000 });
   }
+  await firstLoad();
+}
+
+// Сүлжээ, түлхүүр түр унасан бол өөрөө дахин оролдоно: хоосон дүнтэй дэлгэц дээр гацахгүй
+async function firstLoad(wait = 4000) {
+  const store = S.store;
+  const me = S.me?.user_id;
   try {
     await reload();
     setTimeout(firstTour, 900);
   } catch (e) {
     toast(`⚠️ Өгөгдөл ачаалж чадсангүй: ${e.message}`, { kind: 'err', ms: 6000 });
+    setTimeout(() => {
+      if (S.store === store && S.me?.user_id === me && me && !S.ready) firstLoad(Math.min(wait * 2, 60_000));
+    }, wait);
   }
 }
 

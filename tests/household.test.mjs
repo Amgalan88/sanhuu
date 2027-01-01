@@ -125,6 +125,7 @@ test('өрхгүй нэвтрэлт гаргахгүй, onboarding руу', asyn
   const sb = mockSb();
   const store = new SupabaseStore('http://example.test', 'key');
   store.sb = sb;
+  store.keyCall = async () => ({ off: true }); // түгжээг tests/seal.test.mjs шалгана
   const me = await store.signIn({ email: 'bold@example.com', password: 'secret' });
   assert.equal(me, null);
   assert.equal(store.needsHousehold, true);
@@ -136,6 +137,7 @@ test('өрх үүсгэх RPC, дараа нь апп', async () => {
   const sb = mockSb();
   const store = new SupabaseStore('http://example.test', 'key');
   store.sb = sb;
+  store.keyCall = async () => ({ off: true }); // түгжээг tests/seal.test.mjs шалгана
   store.userId = USER;
   await assert.rejects(() => store.createHousehold({ name: ' ', displayName: 'Болд' }), /Өрхийн нэр/);
   assert.equal(sb.calls.some((c) => c.rpc), false);
@@ -153,6 +155,7 @@ test('буруу код RPC дуудахгүй', async () => {
   const sb = mockSb();
   const store = new SupabaseStore('http://example.test', 'key');
   store.sb = sb;
+  store.keyCall = async () => ({ off: true }); // түгжээг tests/seal.test.mjs шалгана
   store.userId = USER;
   await assert.rejects(() => store.joinHousehold({ code: 'nope', displayName: 'Болд' }), /код/);
   assert.equal(sb.calls.some((c) => c.rpc), false);
@@ -163,6 +166,7 @@ test('ачаалал, бичилт, realtime зөвхөн одоогийн өр�
   sb.rpc('prime');
   const store = new SupabaseStore('http://example.test', 'key');
   store.sb = sb;
+  store.keyCall = async () => ({ off: true }); // түгжээг tests/seal.test.mjs шалгана
   store.userId = USER;
   store.me = member;
   store.householdId = HH;
@@ -219,6 +223,7 @@ test('өрхгүй үед бичихгүй, realtime нээхгүй', async () =
   const sb = mockSb();
   const store = new SupabaseStore('http://example.test', 'key');
   store.sb = sb;
+  store.keyCall = async () => ({ off: true }); // түгжээг tests/seal.test.mjs шалгана
   store.me = member;
   await assert.rejects(() => store.add('income', { date: '2026-11-15', amount: 1, source: 'other', note: '' }), /Өрх/);
   store.subscribe(() => {});

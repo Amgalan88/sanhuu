@@ -73,6 +73,7 @@ function mockSupabase() {
 function storeWith(mock) {
   const store = new SupabaseStore('http://127.0.0.1', 'test-anon-key');
   store.sb = mock.client;
+  store.keyCall = async () => ({ off: true }); // түгжээг tests/seal.test.mjs шалгана
   store.me = { user_id: 'user-1' };
   store.householdId = 'hh-test';
   return store;

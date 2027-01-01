@@ -9,8 +9,9 @@
 import { SUPABASE_ANON_KEY, SUPABASE_URL } from '../../js/config.js';
 import { createByl } from './logic.js';
 
-export function createDb({ url, key, fetchImpl }) {
-  async function rest(path, init = {}) {
+/** Supabase REST, service role түлхүүрээр. api/_key ч мөн ашиглана. */
+export function createRest({ url, key, fetchImpl }) {
+  return async function rest(path, init = {}) {
     const res = await fetchImpl(`${url}/rest/v1/${path}`, {
       ...init,
       headers: { apikey: key, authorization: `Bearer ${key}`, 'content-type': 'application/json', ...init.headers },
@@ -19,7 +20,19 @@ export function createDb({ url, key, fetchImpl }) {
     const text = await res.text();
     if (!res.ok) throw new Error(`supabase ${res.status} ${text.slice(0, 200)}`);
     return text ? JSON.parse(text) : null;
-  }
+  };
+}
+
+export const createUserFromJwt = (fetchImpl) => async (token) => {
+  const res = await fetchImpl(`${SUPABASE_URL}/auth/v1/user`, {
+    headers: { apikey: SUPABASE_ANON_KEY, authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(8000),
+  });
+  return res.ok ? res.json() : null;
+};
+
+export function createDb({ url, key, fetchImpl }) {
+  const rest = createRest({ url, key, fetchImpl });
   const q = encodeURIComponent;
   const send = (method, path, body) => rest(path, { method, body: JSON.stringify(body), headers: { prefer: 'return=minimal' } });
   return {
@@ -46,12 +59,6 @@ export function createDeps(env = process.env, fetchImpl = fetch) {
     webhookSecret: get('BYL_WEBHOOK_SECRET'),
     now: () => Date.now(),
     randomId: () => crypto.randomUUID(),
-    userFromJwt: async (token) => {
-      const res = await fetchImpl(`${SUPABASE_URL}/auth/v1/user`, {
-        headers: { apikey: SUPABASE_ANON_KEY, authorization: `Bearer ${token}` },
-        signal: AbortSignal.timeout(8000),
-      });
-      return res.ok ? res.json() : null;
-    },
+    userFromJwt: createUserFromJwt(fetchImpl),
   };
 }
