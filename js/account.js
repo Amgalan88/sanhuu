@@ -9,7 +9,7 @@ export function renderDataSettings({ demo = false } = {}) {
     <div class="legal-links">
       <a class="btn block" href="privacy.html">Нууцлалын бодлого</a>
       <a class="btn block" href="terms.html">Үйлчилгээний нөхцөл</a>
-      <button type="button" class="btn block" id="export-data">Мэдээлэл татах</button>
+      <button type="button" class="btn block" id="export-data">Excel файлаар татах</button>
       <button type="button" class="linkish danger" id="delete-account">Данс устгах</button>
     </div>
     <form id="delete-account-form" class="delete-account" hidden>
