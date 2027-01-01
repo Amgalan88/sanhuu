@@ -1,5 +1,6 @@
-import { renderLegalDocument } from './legal.js';
+import { fillCompanyFoot, renderLegalDocument } from './legal.js';
 
+fillCompanyFoot();
 const kind = document.body.dataset.legal === 'terms' ? 'terms' : 'privacy';
 const doc = renderLegalDocument(kind);
 const banner = document.getElementById('draft-banner');

@@ -33,6 +33,7 @@ import {
 } from './household.js';
 import { billingState, canRenew, noticeText, priceLine, promoLine, renderPay, safePayUrl, untilLabel } from './billing.js';
 import { LEGAL } from './legal-config.js';
+import { fillCompanyFoot } from './legal.js';
 import { CONSENT_REQUIRED, consentCheckboxHtml, signupAllowed } from './consent.js';
 import { downloadFiles, exportFiles } from './export.js';
 import { canConfirmDelete, renderDataSettings } from './account.js';
@@ -150,6 +151,7 @@ function clearPhoneTimers() {
 // ============================================================
 let payReturn = '';
 paintIcons();
+fillCompanyFoot();
 boot();
 
 async function boot() {

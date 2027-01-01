@@ -5,7 +5,8 @@ export const DRAFT_BANNER = 'Ноорог — хуульчаар хянуула�
 
 const TOKENS = [
   ['[БҮС НУТАГ]', (config) => config.region],
-  ['[ХУВЬ ХҮН/ААН-ИЙН НЭР]', (config) => config.controllerName],
+  ['[КОМПАНИ]', (config) => config.controllerName],
+  ['[УТАС]', (config) => config.phone],
   ['[И-МЭЙЛ]', (config) => config.email],
   ['[ОГНОО]', (config) => config.effectiveDate],
   ['[30]', (config) => config.responseDays],
@@ -14,6 +15,16 @@ const TOKENS = [
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 })[c]);
+
+/** Хуудасны доод мөр. Он нь config-ийн оноос эхэлж, жил солигдоход өөрөө урагшилна. */
+export function companyFoot(config = LEGAL, now = new Date()) {
+  const year = Math.max(config.year, now.getFullYear());
+  return `<b>${esc(config.controllerName)} хөгжүүлж байна</b><span>Бүх эрх хуулиар хамгаалагдсан болно · <a href="tel:+976${esc(config.phone)}">${esc(config.phone)}</a> · ${year}</span>`;
+}
+
+export function fillCompanyFoot(root = document) {
+  for (const el of root.querySelectorAll('[data-company]')) el.innerHTML = companyFoot();
+}
 
 export function applyLegalPlaceholders(markdown, config = LEGAL) {
   let out = String(markdown ?? '');

@@ -1,5 +1,6 @@
 // Анх орж ирсэн хүнд апп-ыг танилцуулах хуудас. Нэг удаа нэвтэрсэн төхөөрөмж дээр гарахгүй.
 import { num, promoText } from './billing.js';
+import { companyFoot } from './legal.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
@@ -42,5 +43,6 @@ export function renderWelcome() {
       <p class="w-price" data-w-price></p>
       <p class="w-fine" data-w-fine hidden>Нэг өрхөд нэг төлбөр. Автоматаар дахин суутгахгүй. Төлбөр буцаагдахгүй.</p>
       <p class="w-links"><a href="terms.html">Үйлчилгээний нөхцөл</a><a href="privacy.html">Нууцлалын бодлого</a></p>
-    </div>`;
+    </div>
+    <footer class="company">${companyFoot()}</footer>`;
 }
