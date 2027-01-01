@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { LEGAL } from '../js/legal-config.js';
 import { PRIVACY_MD, TERMS_MD } from '../js/legal-copy.js';
-import { DRAFT_BANNER, applyLegalPlaceholders, renderLegalDocument } from '../js/legal.js';
+import { DRAFT_BANNER, applyLegalPlaceholders, companyFoot, renderLegalDocument } from '../js/legal.js';
 import { CONSENT_REQUIRED, consentCheckboxHtml, consentRecord, signupAllowed } from '../js/consent.js';
 import { buildHouseholdExport, exportFiles, toCsv } from '../js/export.js';
 import { DELETE_CONFIRM_WORD, canConfirmDelete, renderDataSettings } from '../js/account.js';
@@ -208,11 +208,11 @@ test('[mocked] delete-account rejects a missing or bad token', async () => {
   assert.equal(calls.some((call) => call.op === 'deleteUser' || call.op === 'deleteHousehold'), false);
 });
 
-test('[mocked] legal pages name the individual, drop the phone, and leave the date open', () => {
+test('[mocked] legal pages name the company, its phone and the date', () => {
   assert.equal(LEGAL.showDraftBanner, true);
-  assert.equal(LEGAL.controllerName, 'Амгалан Эрдэнэбилэг (Amgalan Erdenebileg)');
+  assert.equal(LEGAL.controllerName, '"Бизнес интеллижэнс" ХХК');
   assert.equal(LEGAL.email, 'erdenebilegamgalan@gmail.com');
-  assert.equal(Object.hasOwn(LEGAL, 'phone'), false);
+  assert.equal(LEGAL.phone, '85205258');
   assert.equal(LEGAL.effectiveDate, '2027 оны 1-р сарын 1');
   assert.equal(LEGAL.responseDays, '30');
 
@@ -222,11 +222,12 @@ test('[mocked] legal pages name the individual, drop the phone, and leave the da
   assert.equal(terms.banner, 'Ноорог — хуульчаар хянуулаагүй');
   assert.match(privacy.text, /Япон \(Токио, ap-northeast-1\)/);
   assert.equal(privacy.text.includes('[БҮС НУТАГ]'), false);
-  assert.match(privacy.text, /Мэдээлэл хариуцагч нь хувь хүн Амгалан Эрдэнэбилэг \(Amgalan Erdenebileg\)\. Холбоо барих и-мэйл: erdenebilegamgalan@gmail.com\./);
-  assert.match(terms.text, /хувь хүн Амгалан Эрдэнэбилэг \(Amgalan Erdenebileg\) \(цаашид «Бид»\) ажиллуулна/);
+  assert.match(privacy.text, /Мэдээлэл хариуцагч нь "Бизнес интеллижэнс" ХХК\. Холбоо барих утас: 85205258, и-мэйл: erdenebilegamgalan@gmail.com\./);
+  assert.match(terms.text, /-ыг "Бизнес интеллижэнс" ХХК \(цаашид «Бид»\) ажиллуулна/);
   assert.match(terms.text, /И-мэйл: erdenebilegamgalan@gmail.com/);
   for (const doc of [privacy, terms]) {
-    assert.equal(doc.text.includes('[ХУВЬ ХҮН/ААН-ИЙН НЭР]'), false);
+    assert.equal(doc.text.includes('[КОМПАНИ]'), false);
+    assert.doesNotMatch(doc.text, /хувь хүн|Амгалан Эрд/);
     assert.equal(doc.text.includes('[И-МЭЙЛ]'), false);
     assert.equal(doc.text.includes('[УТАС]'), false);
     assert.equal(doc.text.includes('ААН'), false);
@@ -242,10 +243,9 @@ test('[mocked] legal pages name the individual, drop the phone, and leave the da
   assert.match(terms.text, /30 хоногийн өмнө мэдэгдэнэ/);
   assert.match(terms.text, /30 хоногийн өмнө мэдэгдэж/);
   assert.match(terms.text, /60\/20\/20/);
-  assert.equal(PRIVACY_MD.includes('[УТАС]'), false);
-  assert.equal(TERMS_MD.includes('[УТАС]'), false);
+  assert.match(companyFoot(LEGAL, new Date('2026-12-31')), /&quot;Бизнес интеллижэнс&quot; ХХК хөгжүүлж байна.*85205258.* · 2027</);
+  assert.match(companyFoot(LEGAL, new Date('2028-03-01')), / · 2028</);
   assert.match(PRIVACY_MD, /\[БҮС НУТАГ\]/);
-  assert.match(PRIVACY_MD, /хувь хүн/);
   assert.equal(applyLegalPlaceholders(TERMS_MD, { ...LEGAL, showDraftBanner: false }).includes('[ОГНОО]'), false);
   assert.equal(renderLegalDocument('privacy', { ...LEGAL, showDraftBanner: false }).banner, '');
 
