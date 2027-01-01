@@ -47,10 +47,10 @@ test('[mocked] consent row stores the user, time, and policy version', () => {
     version: LEGAL.policyVersion,
     acceptedAt: '2026-11-23T03:00:00.000Z',
   });
-  assert.equal(LEGAL.policyVersion, 'draft-6');
+  assert.equal(LEGAL.policyVersion, 'draft-7');
   assert.deepEqual(row, {
     user_id: 'user-1',
-    policy_version: 'draft-6',
+    policy_version: 'draft-7',
     accepted_at: '2026-11-23T03:00:00.000Z',
   });
   assert.throws(() => consentRecord({ userId: '', version: 'draft-1', acceptedAt: 't' }));
