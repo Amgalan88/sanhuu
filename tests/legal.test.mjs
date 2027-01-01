@@ -5,7 +5,7 @@ import { LEGAL } from '../js/legal-config.js';
 import { PRIVACY_MD, TERMS_MD } from '../js/legal-copy.js';
 import { DRAFT_BANNER, applyLegalPlaceholders, companyFoot, renderLegalDocument } from '../js/legal.js';
 import { CONSENT_REQUIRED, consentCheckboxHtml, consentRecord, signupAllowed } from '../js/consent.js';
-import { buildHouseholdExport, exportFiles, toCsv } from '../js/export.js';
+import { buildHouseholdExport, exportFile, exportSheets } from '../js/export.js';
 import { DELETE_CONFIRM_WORD, canConfirmDelete, renderDataSettings } from '../js/account.js';
 import { renderPhonePassword, renderPhoneStart } from '../js/phone-auth.js';
 import { SupabaseStore } from '../js/store.js';
@@ -118,15 +118,20 @@ test('[mocked] export keeps only this household, including goal rows', () => {
   assert.equal(JSON.stringify(bundle).includes('888'), false);
   assert.equal(JSON.stringify(bundle).includes(OTHER), false);
 
-  const csv = toCsv(bundle);
-  assert.match(csv, /in-1/);
-  assert.match(csv, /tr-1/);
-  assert.equal(csv.includes('in-x'), false);
-  assert.equal(csv.includes('99999'), false);
-  const files = exportFiles(bundle);
-  assert.deepEqual(files.map((file) => file.name), ['bidnii-sanhuu-2026-11-23.json', 'bidnii-sanhuu-2026-11-23.csv']);
-  assert.match(files[0].text, /"amount": 1000/);
-  assert.equal(files[0].text.includes('99999'), false);
+  const sheets = exportSheets({ ...bundle, members: [{ user_id: 'me', name: 'Би' }], expenses: [
+    { id: 'e1', date: '2026-11-02', amount: 50, category: 'food', note: '=1+1 <b>&', created_by: 'me' },
+    { id: 'e2', date: '2026-11-09', amount: 70, category: 'food', account: 'goal', created_by: 'gone' },
+  ], incomes: [{ id: 'i1', date: '2026-11-01', amount: 1000, source: 'salary', created_by: 'me' }] });
+  assert.deepEqual(sheets.map((s) => s.name), ['Сараар', 'Орлого', 'Зарлага', 'Хуваарилалт']);
+  assert.deepEqual(sheets[0].rows, [['2026-11', 1000, 120, 880]]);
+  assert.deepEqual(sheets[1].rows, [['2026-11-01', 1000, 'Цалин', undefined, 'Би']]);
+  assert.deepEqual(sheets[2].rows.map((r) => [r[0], r[1], r[5]]), [['2026-11-09', 70, ''], ['2026-11-02', 50, 'Би']]);
+  const file = exportFile(bundle);
+  assert.equal(file.name, 'bidnii-sanhuu-2026-11-23.xlsx');
+  assert.deepEqual([...file.data.slice(0, 4)], [0x50, 0x4b, 3, 4]);
+  const text = new TextDecoder().decode(file.data);
+  assert.equal(text.includes('99999'), false);
+  assert.equal(text.includes('888'), false);
 });
 
 function deletionHarness(members) {
@@ -250,7 +255,7 @@ test('[mocked] legal pages name the company, its phone and the date', () => {
   assert.equal(renderLegalDocument('privacy', { ...LEGAL, showDraftBanner: false }).banner, '');
 
   const settings = renderDataSettings({ demo: false });
-  assert.match(settings, /Мэдээлэл татах/);
+  assert.match(settings, /Excel файлаар татах/);
   assert.match(settings, /Данс устгах/);
   assert.match(settings, /href="privacy\.html"/);
   assert.match(settings, /href="terms\.html"/);

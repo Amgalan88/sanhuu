@@ -35,7 +35,7 @@ import { billingState, canRenew, noticeText, priceLine, promoLine, renderPay, sa
 import { LEGAL } from './legal-config.js';
 import { fillCompanyFoot } from './legal.js';
 import { CONSENT_REQUIRED, consentCheckboxHtml, signupAllowed } from './consent.js';
-import { downloadFiles, exportFiles } from './export.js';
+import { downloadFile, exportFile } from './export.js';
 import { canConfirmDelete, renderDataSettings } from './account.js';
 import { fabHidden } from './fab.js';
 import { isKnownDevice, rememberDevice, renderWelcome, welcomeAllowed, welcomePrice } from './welcome.js';
@@ -3256,8 +3256,8 @@ async function exportMyData() {
   if (btn) btn.disabled = true;
   try {
     const bundle = await S.store.exportHousehold();
-    downloadFiles(exportFiles(bundle));
-    toast('📥 JSON, CSV файл татагдлаа');
+    downloadFile(exportFile(bundle));
+    toast('📥 Excel файл татагдлаа');
   } catch (err) {
     toast(`⚠️ Татаж чадсангүй: ${err.message}`, { kind: 'err', ms: 6000 });
   } finally {
