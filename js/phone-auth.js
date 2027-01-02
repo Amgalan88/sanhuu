@@ -2,7 +2,7 @@
 // Verify.MN руу шууд хандахгүй. Үнэ (150₮) SMS товчноос өмнө харагдана.
 
 import {
-  POLL_MS, PRICE_NOTICE, SHORTCODE, SMS_PRICE_MNT, normalizeMnPhone, passwordError, safeSmsUri,
+  LIMITS, POLL_MS, PRICE_NOTICE, SHORTCODE, SMS_PRICE_MNT, normalizeMnPhone, passwordError, safeSmsUri,
 } from '../supabase/functions/_shared/phone.js';
 import { consentCheckboxHtml } from './consent.js';
 
@@ -133,6 +133,7 @@ export function renderPhonePassword({ purpose }) {
       <input class="field" id="new-password2" type="password" autocomplete="new-password" minlength="6" required>
       ${purpose === 'signup' ? consentCheckboxHtml() : ''}
       <button class="btn primary block" style="margin-top:8px;min-height:54px" type="submit">${purpose === 'reset' ? 'Нууц үг шинэчлэх' : 'Бүртгүүлэх'}</button>
+      <button type="button" class="linkish" id="phone-back">Буцах</button>
     </form>`;
 }
 
@@ -149,12 +150,17 @@ export function saveChallenge(storage, challenge) {
   }));
 }
 
+/** SMS апп руу гараад ирэхэд хуудас дахин ачаалагдсан ч үргэлжилнэ. purpose хоосон бол аль ч зорилгынхыг өгнө.
+ *  Кодын хугацаа дуусахаас өмнө баталгаажсан байж болох тул нууц үг үүсгэх хугацааг нэмж хадгална. */
 export function loadChallenge(storage, purpose, now = Date.now()) {
   try {
     const raw = JSON.parse(storage.getItem(KEY) || 'null');
-    if (!raw || raw.purpose !== purpose) return null;
+    if (!raw || (purpose && raw.purpose !== purpose)) return null;
     if (!raw.challengeId || !raw.expiresAt || !raw.text) return null;
-    if (new Date(raw.expiresAt).getTime() <= now) return null;
+    if (!(new Date(raw.expiresAt).getTime() + LIMITS.completeGraceMs > now)) {
+      clearChallenge(storage);
+      return null;
+    }
     return raw;
   } catch {
     return null;

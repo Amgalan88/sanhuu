@@ -99,6 +99,32 @@ test('new user finishes phone, verify, and household name, then sees the empty H
     assert.equal(rpc.args.p_display_name, 'Сараа');
 }));
 
+test('coming back from the SMS app to a reloaded page continues where the signup stopped', () => withPage('', async (page) => {
+  await page.waitForSelector('#welcome [data-w="signup"]');
+  await page.click('#welcome [data-w="signup"]');
+  await page.waitForSelector('#phone-start');
+  await page.type('#phone', '99112233');
+  await page.click('#consent');
+  await page.click('#phone-start button[type="submit"]');
+  await page.waitForSelector('#phone-verify');
+
+  // SMS апп руу гарахад хөтөч хуудсыг хаана, sessionStorage ч үлдэхгүй
+  const reopen = async () => {
+    await page.evaluate(() => sessionStorage.clear());
+    await page.reload({ waitUntil: 'domcontentloaded' });
+  };
+  await reopen();
+  await page.waitForSelector('#phone-password', { timeout: 8000 }); // нэг ч товч дараагүй
+  await reopen();
+  await page.waitForSelector('#phone-password', { timeout: 8000 });
+  await page.type('#new-password', 'nuutsug1');
+  await page.type('#new-password2', 'nuutsug1');
+  await page.click('#consent');
+  await page.click('#phone-password button[type="submit"]');
+  await page.waitForSelector('#household-form');
+  assert.equal(await page.evaluate(() => localStorage.getItem('bidnii-sanhuu-phone-challenge')), null);
+}));
+
 test('with billing on, a new household sees the price, pays on Byl, comes back, and gets in', () => withPage('', async (page) => {
   await page.evaluate(() => {
     localStorage.bill = JSON.stringify({ enabled: true, price: 9999, active: false, paid_until: null });

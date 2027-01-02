@@ -118,7 +118,7 @@ test('[mocked] client signup flow reaches a password and then household onboardi
   assert.equal(authGate({ needsHousehold: false, me: { user_id: 'u' } }), 'app');
 });
 
-test('[mocked] a saved challenge resumes only the same purpose before it expires', () => {
+test('[mocked] a saved challenge resumes only for its purpose, until the password window closes', () => {
   const storage = new Map();
   const bag = {
     setItem: (k, v) => storage.set(k, v),
@@ -129,7 +129,13 @@ test('[mocked] a saved challenge resumes only the same purpose before it expires
   const now = Date.parse('2026-11-15T12:00:00.000Z');
   assert.equal(loadChallenge(bag, 'signup', now)?.text, '482916');
   assert.equal(loadChallenge(bag, 'reset', now), null);
-  assert.equal(loadChallenge(bag, 'signup', Date.parse(challenge.expiresAt) + 1), null);
+  assert.equal(loadChallenge(bag, '', now)?.purpose, 'signup');
+  // SMS хугацаандаа баталгаажсан байж болох тул нууц үг үүсгэх 10 минутыг нэмж хүлээнэ
+  const end = Date.parse(challenge.expiresAt);
+  assert.equal(loadChallenge(bag, 'signup', end + 9 * 60_000)?.text, '482916');
+  assert.equal(loadChallenge(bag, 'signup', end + 10 * 60_000), null);
+  assert.equal(storage.size, 0, 'a stale phone number stays on the device');
+  saveChallenge(bag, challenge);
   clearChallenge(bag);
   assert.equal(loadChallenge(bag, 'signup', now), null);
 });
