@@ -192,6 +192,12 @@ function openGate() {
   if (gate === 'household') return showHousehold();
   if (gate === 'payment') return showPayment();
   if (gate === 'app') return enterApp();
+  const store = phoneChallengeStore();
+  const waiting = S.store.mode === 'supabase' && store ? loadChallenge(store) : null;
+  if (waiting) { // SMS илгээгээд буцаж ирсэн: зогссон алхмаас нь үргэлжлүүлнэ
+    showLogin();
+    return showPhoneFlow(waiting.purpose);
+  }
   if (welcomeAllowed({ mode: S.store.mode, known: isKnownDevice(), invited: Boolean(pendingInvite()), returning: Boolean(payReturn) })) return showWelcome();
   return showLogin();
 }
@@ -416,7 +422,7 @@ function mountEmailLogin() {
 
 function phoneChallengeStore() {
   try {
-    return sessionStorage;
+    return localStorage; // Facebook-ийн хөтөч SMS апп руу гарахад хуудсыг хааж болно
   } catch {
     return null;
   }
@@ -467,6 +473,7 @@ function mountPhoneVerify(challenge, purpose) {
   let current = challenge;
   let status = 'pending';
   let lastPollAt = null;
+  const stale = new Date(challenge.expiresAt).getTime() <= Date.now();
   const paint = () => {
     $('#login-body').innerHTML = renderPhoneVerify(current, {
       device: detectSmsDevice(navigator.userAgent),
@@ -492,8 +499,7 @@ function mountPhoneVerify(challenge, purpose) {
     if (!count) return;
     const left = new Date(current.expiresAt).getTime() - Date.now();
     count.textContent = formatCountdown(left);
-    if (left <= 0 && status === 'pending') {
-      status = 'expired';
+    if (left <= 0 && status === 'pending') { // сервер эцсийн хариуг өгнө: SMS аль хэдийн ирсэн байж болно
       const wait = $('#sms-wait');
       if (wait) wait.textContent = 'Хугацаа дууссан. Хуучин код хүчингүй. Шинэ код авна уу.';
     }
@@ -513,12 +519,17 @@ function mountPhoneVerify(challenge, purpose) {
       }
       if (status === 'verified') {
         clearPhoneTimers();
-        const store = phoneChallengeStore();
-        if (store) clearChallenge(store);
         mountPhonePassword(purpose, current.challengeId);
         return;
       }
       if (status === 'expired' || status === 'rejected' || status === 'consumed') {
+        const store = phoneChallengeStore();
+        if (store) clearChallenge(store);
+        if (stale) {
+          clearPhoneTimers();
+          mountPhoneStart(purpose);
+          return;
+        }
         $('#sms-wait').textContent = data.error || 'Дахин код авна уу.';
       }
     } catch (err) {
@@ -532,6 +543,11 @@ function mountPhoneVerify(challenge, purpose) {
 function mountPhonePassword(purpose, challengeId) {
   authChrome(purpose === 'reset' ? 'Шинэ нууц үг' : '2 · Баталгаа');
   $('#login-body').innerHTML = renderPhonePassword({ purpose });
+  const forget = () => {
+    const store = phoneChallengeStore();
+    if (store) clearChallenge(store);
+  };
+  $('#phone-back').addEventListener('click', () => { forget(); showLogin(); });
   $('#phone-password').addEventListener('submit', async (e) => {
     e.preventDefault();
     if (purpose === 'signup' && !signupAllowed($('#consent')?.checked)) {
@@ -547,6 +563,7 @@ function mountPhonePassword(purpose, challengeId) {
     btn.textContent = 'Түр хүлээнэ үү…';
     try {
       const done = await S.store.phoneAuth({ action: 'complete', challengeId, password });
+      forget();
       S.me = await S.store.signIn({ phone: done.phone, password });
       if (purpose === 'signup') {
         try {
